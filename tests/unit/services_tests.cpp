@@ -197,13 +197,34 @@ int main() {
 
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
+        // A client that pretty-prints its JSON, and a keyboard event whose text
+        // contains spaces: both used to be dropped or mangled by the literal
+        // substring match.
+        const std::string spaced =
+          "{ \"type\" : \"input_event\", \"event_type\" : \"keyboard\", "
+          "\"action\" : \"type\", \"key\" : \"hello world\" }\n";
+        expect(send(client, spaced.data(), spaced.size(), MSG_NOSIGNAL) > 0,
+          "a spaced keyboard event should be sent");
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
         std::lock_guard<std::mutex> lock(event_mutex);
-        expect(events.size() == 1, "the server should report one input event");
+        expect(events.size() == 2,
+          "the server should report both the compact and the spaced event, got " +
+            std::to_string(events.size()));
         if (!events.empty()) {
           expect(events.front().type == hyprshare::remote::InputEventType::Touch,
             "the event should be a touch");
           expect(events.front().x == 120, "the event should carry the x coordinate");
           expect(events.front().y == 340, "the event should carry the y coordinate");
+        }
+        if (events.size() > 1) {
+          expect(events[1].type == hyprshare::remote::InputEventType::Keyboard,
+            "the spaced event should still be a keyboard event");
+          expect(events[1].key == "hello world",
+            "the key text must keep its spaces, got: " + events[1].key);
+          expect(events[1].action == "type",
+            "the spaced event should carry its action, got: " + events[1].action);
         }
 
         close(client);

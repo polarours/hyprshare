@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Remote input injection is real now, and honest about what it can do.** The
+  server recorded events and stated in a comment that injection needed a backend
+  "this package does not ship"; it now applies keyboard events through `wtype`
+  (Hyprland accepts the virtual-keyboard protocol, so no daemon is required) and
+  pointer/touch events through `ydotool`, logging the real outcome per event
+  (`injected=1 result=moved via ydotool` / `injected=0 error=…`).
+  `status` reports the two capabilities separately under `input_injection`,
+  and detection checks *usability* rather than binary presence — previously it
+  reported `ydotool` whenever the binary existed, even with no daemon socket, so
+  every event would have failed silently.
+- **The control protocol no longer requires compact JSON.** Parsing matched the
+  literal bytes `"type":"input_event"`, so a client that emitted
+  `{"type": "input_event"}` had every event dropped without a word. Fields are
+  now read with a whitespace-tolerant extractor (which also preserves text
+  containing spaces, e.g. `"key":"hello world"`), and `action`/`key` are parsed
+  instead of being ignored.
+  Verified live: a spaced pointer event moved the real cursor and logged
+  `injected=1`, while a keyboard event with no key logged
+  `injected=0 error=keyboard event without a key` instead of pretending.
 - **The desktop app can now complete a pairing, not just start one.** The Devices
   page could create an invitation but had no way to inspect one, accept one, or
   consume the reply — so the trust handshake was CLI-only after step one. It now

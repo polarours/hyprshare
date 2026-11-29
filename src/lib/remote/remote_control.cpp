@@ -19,14 +19,74 @@ namespace {
 
 // `std::stoi` throws on malformed coordinates, which would unwind the detached
 // server's client thread and take the service down on one bad phone packet.
-int32_t parse_coordinate(const std::string& line, const std::string& key) {
-  const auto pos = line.find("\"" + key + "\":");
-  if (pos == std::string::npos) {
+// The control protocol is newline-delimited JSON, and the values can contain
+// spaces (`"key":"hello world"`), so whitespace cannot simply be stripped. These
+// helpers accept any spacing around `:` and inside the quotes, which the old
+// literal `"type":"input_event"` match did not: a client that emitted
+// `{"type": "input_event"}` had every event silently dropped.
+std::optional<std::string> json_string_field(const std::string& line, const std::string& key) {
+  const auto key_pos = line.find("\"" + key + "\"");
+  if (key_pos == std::string::npos) {
+    return std::nullopt;
+  }
+  auto pos = key_pos + key.size() + 2;
+  const auto skip_space = [&line](std::size_t& cursor) {
+    while (cursor < line.size() && (line[cursor] == ' ' || line[cursor] == '\t')) {
+      ++cursor;
+    }
+  };
+  skip_space(pos);
+  if (pos >= line.size() || line[pos] != ':') {
+    return std::nullopt;
+  }
+  ++pos;
+  skip_space(pos);
+  if (pos >= line.size() || line[pos] != '"') {
+    return std::nullopt;
+  }
+  ++pos;
+
+  std::string value;
+  while (pos < line.size()) {
+    const char current = line[pos];
+    if (current == '\\' && pos + 1 < line.size()) {
+      const char escaped = line[pos + 1];
+      switch (escaped) {
+        case 'n': value.push_back('\n'); break;
+        case 't': value.push_back('\t'); break;
+        case 'r': value.push_back('\r'); break;
+        default: value.push_back(escaped); break;
+      }
+      pos += 2;
+      continue;
+    }
+    if (current == '"') {
+      return value;
+    }
+    value.push_back(current);
+    ++pos;
+  }
+  return std::nullopt;
+}
+
+std::int32_t parse_coordinate(const std::string& line, const std::string& key) {
+  const auto key_pos = line.find("\"" + key + "\"");
+  if (key_pos == std::string::npos) {
     return 0;
   }
-  const auto digits = line.substr(pos + key.size() + 3);
-  int32_t value = 0;
-  const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+  auto pos = key_pos + key.size() + 2;
+  while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) {
+    ++pos;
+  }
+  if (pos >= line.size() || line[pos] != ':') {
+    return 0;
+  }
+  ++pos;
+  while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t')) {
+    ++pos;
+  }
+  std::int32_t value = 0;
+  const auto result = std::from_chars(line.data() + pos, line.data() + line.size(), value);
   return result.ec == std::errc{} ? value : 0;
 }
 
@@ -212,27 +272,29 @@ void RemoteControlServer::handle_client(const int client_fd) {
       const auto line = accumulated.substr(0, newline_pos);
       accumulated.erase(0, newline_pos + 1);
 
-      if (line.find("\"type\":\"input_event\"") != std::string::npos) {
+      const auto message_type = json_string_field(line, "type");
+      if (message_type.has_value() && *message_type == "input_event") {
         InputEvent event;
 
-        const auto type_pos = line.find("\"event_type\":\"");
-        if (type_pos != std::string::npos) {
-          const auto start = type_pos + 14;
-          const auto end = line.find('"', start);
-          if (end != std::string::npos) {
-            const auto type_str = line.substr(start, end - start);
-            if (type_str == "touch") {
-              event.type = InputEventType::Touch;
-            } else if (type_str == "keyboard") {
-              event.type = InputEventType::Keyboard;
-            } else if (type_str == "gesture") {
-              event.type = InputEventType::Gesture;
-            }
+        const auto event_type = json_string_field(line, "event_type");
+        if (event_type.has_value()) {
+          if (*event_type == "touch") {
+            event.type = InputEventType::Touch;
+          } else if (*event_type == "keyboard") {
+            event.type = InputEventType::Keyboard;
+          } else if (*event_type == "gesture") {
+            event.type = InputEventType::Gesture;
           }
         }
 
         event.x = parse_coordinate(line, "x");
         event.y = parse_coordinate(line, "y");
+        if (const auto action = json_string_field(line, "action"); action.has_value()) {
+          event.action = *action;
+        }
+        if (const auto key = json_string_field(line, "key"); key.has_value()) {
+          event.key = *key;
+        }
 
         if (input_callback_) {
           input_callback_(event);

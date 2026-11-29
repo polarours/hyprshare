@@ -418,11 +418,33 @@ hyprshare remote status --json
 hyprshare remote stop
 ```
 
-Incoming input events are appended to
-`~/.local/state/hyprshare/remote/input.log`. Input injection needs `ydotool`,
-`wtype` or `dotool` installed on the host; when none is found, `status` reports
-`input_backend: none` and events are **recorded only** — they are not silently
-claimed to have been injected.
+Incoming input events are applied to the desktop when a backend can actually
+deliver, and every attempt is appended to
+`~/.local/state/hyprshare/remote/input.log` with its real outcome
+(`injected=1 result=moved via ydotool`, or `injected=0 error=…`).
+
+Two capabilities are reported separately, because they need different tools:
+
+| Capability | Backend | Requirement |
+|---|---|---|
+| Keyboard / text | `wtype` | A live Wayland session (`WAYLAND_DISPLAY`); Hyprland accepts the virtual-keyboard protocol, so no daemon is needed |
+| Pointer / touch | `ydotool` | `ydotool` on `PATH` **and** its daemon socket (`$XDG_RUNTIME_DIR/.ydotool_socket`) |
+
+```bash
+# The daemon ships as a *user* unit on Arch — there is no ydotoold.service
+systemctl --user enable --now ydotool.service
+```
+
+`status --json` reports both:
+
+```json
+{"status":"running","pid":1234,"port":28557,"input_events":2,
+ "input_backend":"wtype",
+ "input_injection":{"keyboard":"wtype","pointer":"ydotool"}}
+```
+
+A value of `none` means that capability is unavailable and those events are
+**recorded only** — they are never claimed to have been injected.
 
 ## Cloud Sync and Profiles
 

@@ -234,16 +234,101 @@ std::filesystem::path remote_input_log(const CommandContext& ctx) {
   return remote_state_dir(ctx) / "input.log";
 }
 
-// Reports which tool could actually inject input on this host. None of them is
-// a dependency of the package, so an absent backend must be visible rather than
-// silently turning injected events into log lines.
-std::string detect_input_backend(const hyprshare::platform::ProcessRunner& runner) {
-  for (const char* candidate : {"ydotool", "wtype", "dotool"}) {
-    if (runner.command_exists(candidate)) {
-      return candidate;
-    }
+// Which injection path can actually deliver on this host. A binary on PATH is
+// not enough: wtype needs a live Wayland session, and ydotool needs its daemon
+// socket — checking only for the binary reported a backend that then silently
+// dropped every event.
+struct InputBackends {
+  std::string keyboard = "none";
+  std::string pointer = "none";
+
+  bool can_inject() const { return keyboard != "none" || pointer != "none"; }
+};
+
+bool ydotool_daemon_reachable() {
+  const char* explicit_socket = std::getenv("YDOTOOL_SOCKET");
+  if (explicit_socket != nullptr && explicit_socket[0] != '\0') {
+    return std::filesystem::exists(explicit_socket);
   }
-  return "none";
+  const char* runtime_dir = std::getenv("XDG_RUNTIME_DIR");
+  if (runtime_dir == nullptr || runtime_dir[0] == '\0') {
+    return false;
+  }
+  return std::filesystem::exists(std::filesystem::path(runtime_dir) / ".ydotool_socket");
+}
+
+InputBackends detect_input_backends(const hyprshare::platform::ProcessRunner& runner) {
+  InputBackends backends;
+  const bool wayland_session = std::getenv("WAYLAND_DISPLAY") != nullptr;
+  const bool has_wtype = runner.command_exists("wtype");
+  const bool has_ydotool = runner.command_exists("ydotool") && ydotool_daemon_reachable();
+
+  // wtype drives the compositor's virtual-keyboard protocol directly, so it
+  // needs no daemon; prefer it for text. ydotool can move the pointer.
+  if (has_wtype && wayland_session) {
+    backends.keyboard = "wtype";
+  } else if (has_ydotool) {
+    backends.keyboard = "ydotool";
+  }
+  if (has_ydotool) {
+    backends.pointer = "ydotool";
+  }
+  return backends;
+}
+
+// Applies one event to the desktop and returns what happened, so the caller can
+// record a real outcome instead of assuming success.
+std::expected<std::string, std::string> inject_input_event(
+  const hyprshare::platform::ProcessRunner& runner,
+  const InputBackends& backends,
+  const hyprshare::remote::InputEvent& event) {
+  const auto run = [&runner](const std::string& command) -> std::expected<void, std::string> {
+    const auto result = runner.run_shell(command);
+    if (result.exit_code != 0) {
+      const auto detail = result.output.empty() ? std::string("backend failed") : result.output;
+      return std::unexpected(detail);
+    }
+    return {};
+  };
+
+  if (event.type == hyprshare::remote::InputEventType::Keyboard) {
+    if (event.key.empty()) {
+      return std::unexpected("keyboard event without a key");
+    }
+    if (backends.keyboard == "none") {
+      return std::unexpected("no keyboard injection backend");
+    }
+    const std::string quoted = util::shell_quote(event.key);
+    // `action = "key"` means the payload is a keysym name (Return, Tab, …);
+    // anything else is text to type.
+    const std::string command = backends.keyboard == "wtype"
+      ? (event.action == "key" ? "wtype -k " + quoted : "wtype " + quoted)
+      : "ydotool type " + quoted;
+    auto injected = run(command);
+    if (!injected.has_value()) {
+      return std::unexpected(injected.error());
+    }
+    return "typed via " + backends.keyboard;
+  }
+
+  // Pointer-ish events (touch and gesture) carry coordinates.
+  if (backends.pointer == "none") {
+    return std::unexpected("no pointer injection backend");
+  }
+  const std::string move = "ydotool mousemove --absolute -x " + std::to_string(event.x) +
+                           " -y " + std::to_string(event.y);
+  auto moved = run(move);
+  if (!moved.has_value()) {
+    return std::unexpected(moved.error());
+  }
+  if (event.action == "click") {
+    auto clicked = run("ydotool click 0xC0");
+    if (!clicked.has_value()) {
+      return std::unexpected(clicked.error());
+    }
+    return "moved and clicked via " + backends.pointer;
+  }
+  return "moved via " + backends.pointer;
 }
 
 std::size_t count_input_events(const std::filesystem::path& log) {
@@ -281,17 +366,28 @@ std::expected<int, std::string> handle_remote(CommandContext& ctx, std::vector<s
       return 1;
     }
 
-    // Events are recorded to the state dir so `status` can report a real count.
-    // Injection needs an external backend that this package does not ship.
+    // Events are recorded to the state dir and, when a backend is actually
+    // usable, applied to the desktop. The log keeps the real outcome so
+    // `status` never claims more than happened.
     const auto log_path = remote_input_log(ctx);
-    server.set_input_callback([log_path](const hyprshare::remote::InputEvent& event) {
+    const auto backends = detect_input_backends(ctx.runner);
+    const auto& runner = ctx.runner;
+    server.set_input_callback([log_path, backends, &runner](
+                                const hyprshare::remote::InputEvent& event) {
+      const auto outcome = inject_input_event(runner, backends, event);
       std::ofstream log(log_path, std::ios::app);
       if (!log.is_open()) {
         return;
       }
       log << "type=" << static_cast<int>(event.type) << " x=" << event.x
           << " y=" << event.y << " action=" << event.action << " key=" << event.key
-          << "\n";
+          << " injected=" << (outcome.has_value() ? 1 : 0);
+      if (outcome.has_value()) {
+        log << " result=" << *outcome;
+      } else {
+        log << " error=" << outcome.error();
+      }
+      log << "\n";
     });
 
     while (server.is_running()) {
@@ -333,20 +429,23 @@ std::expected<int, std::string> handle_remote(CommandContext& ctx, std::vector<s
       port_file << port << "\n";
     }
 
-    const auto backend = detect_input_backend(ctx.runner);
+    const auto backends = detect_input_backends(ctx.runner);
     if (ctx.json) {
       std::cout << "{\"status\":\"started\",\"pid\":" << *pid << ",\"port\":" << port
-                << ",\"input_backend\":\"" << backend << "\"}\n";
+                << ",\"input_backend\":\"" << backends.keyboard << "\""
+                << ",\"input_injection\":{\"keyboard\":\"" << backends.keyboard
+                << "\",\"pointer\":\"" << backends.pointer << "\"}}\n";
     } else {
       std::cout << "Remote control server started on port " << port << " (pid " << *pid
                 << ")\n";
-      if (backend == "none") {
-        std::cout << "Note: no input injection backend found (ydotool/wtype/dotool), so "
-                     "incoming input events are recorded to "
-                  << remote_input_log(ctx).string() << " but not injected.\n";
-      } else {
-        std::cout << "Input events are recorded to " << remote_input_log(ctx).string()
-                  << "; injection backend detected: " << backend << "\n";
+      std::cout << "Input events are recorded to " << remote_input_log(ctx).string() << "\n";
+      std::cout << "  keyboard injection: " << backends.keyboard
+                << (backends.keyboard == "none" ? " (recorded only)" : "") << "\n";
+      std::cout << "  pointer injection: " << backends.pointer
+                << (backends.pointer == "none" ? " (recorded only)" : "") << "\n";
+      if (!backends.can_inject()) {
+        std::cout << "Install wtype (Wayland) or run ydotool's user service to enable "
+                     "injection.\n";
       }
     }
     return 0;
@@ -382,7 +481,7 @@ std::expected<int, std::string> handle_remote(CommandContext& ctx, std::vector<s
 
     const int port = read_pid_file(remote_port_file(ctx));
     const auto events = count_input_events(remote_input_log(ctx));
-    const auto backend = detect_input_backend(ctx.runner);
+    const auto backends = detect_input_backends(ctx.runner);
 
     if (ctx.json) {
       std::cout << "{\"status\":\"" << (running ? "running" : "not_running") << "\"";
@@ -393,7 +492,11 @@ std::expected<int, std::string> handle_remote(CommandContext& ctx, std::vector<s
         std::cout << ",\"port\":" << port;
       }
       std::cout << ",\"input_events\":" << events;
-      std::cout << ",\"input_backend\":\"" << backend << "\"";
+      // Keep the flat key for the front-ends that already read it, and add the
+      // per-capability truth next to it.
+      std::cout << ",\"input_backend\":\"" << backends.keyboard << "\"";
+      std::cout << ",\"input_injection\":{\"keyboard\":\"" << backends.keyboard
+                << "\",\"pointer\":\"" << backends.pointer << "\"}";
       std::cout << "}\n";
     } else {
       std::cout << "Remote control: " << (running ? "running" : "not running") << "\n";
@@ -404,8 +507,11 @@ std::expected<int, std::string> handle_remote(CommandContext& ctx, std::vector<s
         std::cout << "  port: " << port << "\n";
       }
       std::cout << "  input events recorded: " << events << "\n";
-      std::cout << "  input injection backend: " << backend
-                << (backend == "none" ? " (events are recorded only)" : "") << "\n";
+      std::cout << "  keyboard injection: " << backends.keyboard
+                << (backends.keyboard == "none" ? " (events are recorded only)" : "") << "\n";
+      std::cout << "  pointer injection: " << backends.pointer
+                << (backends.pointer == "none" ? " (touch and gesture are recorded only)" : "")
+                << "\n";
     }
     return 0;
   }
