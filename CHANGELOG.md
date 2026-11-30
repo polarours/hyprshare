@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Inbox listeners are visible and manageable in the desktop app.** `daemon inbox
+  list/start/stop` had no interface, and `list --json` reported only
+  `{"count":N}` — the daemon already returned per-listener details
+  (`id`, `host`, `port`, `destination`, `running`) but the CLI dropped them, so
+  nothing could show which port was receiving where. `list --json` now includes
+  them, and `start`/`stop` honour `--json` instead of printing text.
+  The Services page gained an *Inbox listeners* group: each listener with its
+  destination and a Stop button, plus add-a-listener with a port and a folder you
+  pick. It only offers to add while the daemon runs, because the listeners live
+  inside it. Verified end to end: a real file sent to a daemon-owned port arrived
+  in the chosen directory (29 bytes, matching content).
 - **Folder sync now has a UI, and its service actually runs.** `sync start` used
   to call `service.start()` inside a process that exited immediately, so
   `sync status` from any other invocation reported `stopped` and nothing was ever

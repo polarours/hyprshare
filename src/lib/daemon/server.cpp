@@ -1,5 +1,7 @@
 #include "hyprshare/daemon/server.hpp"
 
+#include "hyprshare/util/string.hpp"
+
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -196,9 +198,10 @@ void DaemonServer::handle_client(const int client_fd) {
           details += ",";
         }
         details += "{\"id\":" + std::to_string(listeners[index].fd);
-        details += ",\"host\":\"" + listeners[index].host + "\"";
+        details += ",\"host\":\"" + util::escape_json(listeners[index].host) + "\"";
         details += ",\"port\":" + std::to_string(listeners[index].port);
-        details += ",\"destination\":\"" + listeners[index].destination.string() + "\"";
+        details += ",\"destination\":\"" +
+                   util::escape_json(listeners[index].destination.string()) + "\"";
         details += ",\"running\":" + std::string(listeners[index].running ? "true" : "false");
         details += "}";
       }

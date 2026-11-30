@@ -304,6 +304,18 @@ hyprshare daemon inbox stop 1
 hyprshare daemon stop
 ```
 
+`daemon inbox list --json` reports every listener, not just a count:
+
+```json
+{"count":1,"listeners":[{"id":1,"host":"0.0.0.0","port":28556,
+  "destination":"/home/polarours/Downloads/hyprshare","running":true}]}
+```
+
+The desktop app's **Services** page shows the same listeners under *Inbox
+listeners*: it lists each host:port with its destination, stops one, and starts a
+new one from a port plus a folder you pick. The group only offers to add a
+listener while the daemon is running, because listeners live inside it.
+
 The daemon listens on a Unix socket in the runtime directory, and the command
 line talks to it over that socket.
 

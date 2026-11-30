@@ -4,6 +4,8 @@ import { PageHeader, Group, Row, StatusBanner, EmptyState, ActionButton } from '
 
 interface DaemonStatus { running: boolean; pid?: number; socket?: string }
 interface MobileStatus { status: string; pid?: number; port?: number }
+interface InboxListener { id: number; host: string; port: number; destination: string; running: boolean }
+interface InboxListeners { count: number; listeners: InboxListener[] }
 interface WebStatus { running: boolean; port?: number; pid?: number; version?: string; port_in_use?: boolean }
 interface RemoteStatus { status: string; pid?: number; port?: number; input_events?: number; input_backend?: string }
 interface CloudStatus { enabled: boolean; provider?: string; status?: string }
@@ -26,6 +28,9 @@ function Services() {
   const [mobileDevice, setMobileDevice] = useState('')
   const [mobilePort, setMobilePort] = useState('28556')
   const [webPort, setWebPort] = useState('8081')
+  const [listeners, setListeners] = useState<InboxListener[]>([])
+  const [inboxPort, setInboxPort] = useState('28556')
+  const [inboxDir, setInboxDir] = useState('')
   const [remotePort, setRemotePort] = useState('28557')
   const [cloudProvider, setCloudProvider] = useState('localdisk')
   const [cloudType, setCloudType] = useState('local')
@@ -49,6 +54,13 @@ function Services() {
       read<ProfileReport>(['profiling', 'report', '--json']),
       read<WebStatus>(['web', 'status', '--json']),
     ])
+    try {
+      const listed = await runJson<InboxListeners>(['daemon', 'inbox', 'list', '--json'], 0)
+      setListeners(listed.listeners ?? [])
+    } catch {
+      // The daemon is stopped, so there is nothing to list.
+      setListeners([])
+    }
     setDaemon(d)
     setMobile(m)
     setRemote(r)
@@ -141,6 +153,82 @@ function Services() {
             </ActionButton>
           }
         />
+      </Group>
+
+      <Group
+        title={`Inbox listeners · ${listeners.length}`}
+        hint="Each listener is a port the daemon receives files on. They live inside the daemon."
+      >
+        {!daemon?.running && (
+          <div className="hint-text">Start the daemon first — listeners live inside it.</div>
+        )}
+        {listeners.length === 0 ? (
+          <Row
+            icon="device"
+            title="No listeners"
+            sub={daemon?.running ? 'Nothing is receiving files right now.' : 'The daemon is stopped.'}
+          />
+        ) : (
+          listeners.map(listener => (
+            <Row
+              key={listener.id}
+              icon="device"
+              title={`${listener.host}:${listener.port}`}
+              sub={listener.destination}
+              value={
+                <span className={`badge ${listener.running ? 'good' : 'warn'}`}>
+                  {listener.running ? 'receiving' : 'stopped'}
+                </span>
+              }
+              right={
+                <ActionButton
+                  variant="secondary"
+                  icon="stop"
+                  onClick={() =>
+                    act(['daemon', 'inbox', 'stop', String(listener.id), '--json'], 'Listener stopped')
+                  }
+                >
+                  Stop
+                </ActionButton>
+              }
+            />
+          ))
+        )}
+        {daemon?.running && (
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <div className="row-inline-inputs">
+              <input
+                className="text-input"
+                value={inboxPort}
+                onChange={e => setInboxPort(e.target.value)}
+                placeholder="port"
+                aria-label="Inbox port"
+              />
+              <ActionButton
+                variant="secondary"
+                icon="folder"
+                onClick={async () => {
+                  const picked = await pickPath('folder')
+                  if (picked) setInboxDir(picked)
+                }}
+              >
+                {inboxDir ? 'Change folder…' : 'Choose folder…'}
+              </ActionButton>
+              <ActionButton
+                icon="plus"
+                disabled={!inboxDir}
+                onClick={() =>
+                  act(
+                    ['daemon', 'inbox', 'start', '--port', inboxPort, '--to', inboxDir, '--json'],
+                    `Listener started on ${inboxPort}`,
+                  )
+                }
+              >
+                Add listener
+              </ActionButton>
+            </div>
+          </div>
+        )}
       </Group>
 
       <Group title="Web UI" hint="The same interface, served for any browser on this machine.">

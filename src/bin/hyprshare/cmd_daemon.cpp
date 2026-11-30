@@ -220,13 +220,16 @@ std::expected<int, std::string> handle_daemon(CommandContext& ctx, std::vector<s
 
       const auto count_text = result_value(*response, "count");
       const long count = count_text.empty() ? 0 : std::stol(count_text);
+      const auto details = result_value(*response, "listeners");
       if (ctx.json) {
-        std::cout << "{\"count\":" << count << "}\n";
+        // `count` alone left a UI unable to show which listener owns which port,
+        // so the per-listener details the daemon already returns are included.
+        std::cout << "{\"count\":" << count << ",\"listeners\":" << (details.empty() ? "[]" : details)
+                  << "}\n";
       } else if (count == 0) {
         std::cout << "The daemon holds no inbox listeners.\n";
       } else {
         std::cout << "The daemon holds " << count << " inbox listener(s).\n";
-        const auto details = result_value(*response, "listeners");
         if (!details.empty()) {
           std::cout << details << "\n";
         }
@@ -264,8 +267,15 @@ std::expected<int, std::string> handle_daemon(CommandContext& ctx, std::vector<s
         return 1;
       }
 
-      std::cout << "The daemon listens on " << request_args["host"] << ":" << request_args["port"]
-                << " and receives into " << request_args["destination"] << "\n";
+      if (ctx.json) {
+        std::cout << "{\"status\":\"started\",\"host\":\"" << json_escape(request_args["host"])
+                  << "\",\"port\":" << request_args["port"]
+                  << ",\"destination\":\"" << json_escape(request_args["destination"]) << "\"}\n";
+      } else {
+        std::cout << "The daemon listens on " << request_args["host"] << ":"
+                  << request_args["port"] << " and receives into "
+                  << request_args["destination"] << "\n";
+      }
       return 0;
     }
 
@@ -286,7 +296,11 @@ std::expected<int, std::string> handle_daemon(CommandContext& ctx, std::vector<s
         std::cerr << "error: " << response->error << "\n";
         return 1;
       }
-      std::cout << "Listener " << args[3] << " stopped\n";
+      if (ctx.json) {
+        std::cout << "{\"status\":\"stopped\",\"id\":\"" << json_escape(args[3]) << "\"}\n";
+      } else {
+        std::cout << "Listener " << args[3] << " stopped\n";
+      }
       return 0;
     }
 

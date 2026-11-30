@@ -466,6 +466,79 @@ int main(int argc, char** argv) {
     }
   }
 
+  // Daemon inbox listeners: `list --json` used to report only a count, so no UI
+  // could show which listener owned which port, and start/stop ignored --json.
+  // A private XDG_RUNTIME_DIR keeps the test away from a real running daemon.
+  {
+    const std::filesystem::path runtime_dir = std::filesystem::path(test_home) / "runtime";
+    const std::filesystem::path listener_dir = std::filesystem::path(test_home) / "daemon_inbox";
+    std::filesystem::create_directories(runtime_dir);
+    std::filesystem::create_directories(listener_dir);
+
+    const std::string env_prefix = "HOME='" + test_home + "' XDG_RUNTIME_DIR='" +
+                                   runtime_dir.string() + "' ";
+
+    const auto run_env = [&](const std::string& args) {
+      RunResult result;
+      const std::string command = env_prefix + "'" + binary + "' " + args + " 2>&1";
+      if (FILE* pipe = popen(command.c_str(), "r")) {
+        char buffer[4096];
+        while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+          result.output += buffer;
+        }
+        const int status = pclose(pipe);
+        result.exit_code = (status != -1 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+      }
+      return result;
+    };
+
+    const auto started = run_env("daemon start --json");
+    expect(started.output.find("\"status\":\"started\"") != std::string::npos,
+      "the daemon should start for the inbox test: " + started.output);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+
+    const auto empty = run_env("daemon inbox list --json");
+    expect(empty.output.find("\"listeners\":[]") != std::string::npos,
+      "an idle daemon should report an empty listeners array: " + empty.output);
+
+    const auto listener = run_env(
+      "daemon inbox start --port 28981 --to '" + listener_dir.string() + "' --json");
+    expect(listener.output.find("\"status\":\"started\"") != std::string::npos,
+      "starting a listener should report JSON: " + listener.output);
+    expect(listener.output.find("\"port\":28981") != std::string::npos,
+      "the started listener should report its port: " + listener.output);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+
+    const auto listed = run_env("daemon inbox list --json");
+    expect(listed.output.find("\"port\":28981") != std::string::npos,
+      "list --json must include the listener details, not only a count: " + listed.output);
+    expect(listed.output.find("\"destination\":\"" + listener_dir.string() + "\"") !=
+             std::string::npos,
+      "the listener should report where it writes: " + listed.output);
+
+    // Stop the listener by the id the daemon reported.
+    std::string listener_id;
+    {
+      const auto id_pos = listed.output.find("\"id\":");
+      if (id_pos != std::string::npos) {
+        const auto start = id_pos + 5;
+        const auto end = listed.output.find_first_of(",}", start);
+        if (end != std::string::npos) {
+          listener_id = listed.output.substr(start, end - start);
+        }
+      }
+    }
+    if (!listener_id.empty()) {
+      const auto stopped = run_env("daemon inbox stop " + listener_id + " --json");
+      expect(stopped.output.find("\"status\":\"stopped\"") != std::string::npos,
+        "stopping a listener should report JSON: " + stopped.output);
+    }
+
+    run_env("daemon stop");
+  }
+
   // The sync service used to "start" inside a process that exited immediately,
   // so `status` from any other invocation said "stopped" and the service could
   // never actually watch anything.

@@ -192,9 +192,9 @@
 | `hyprshare update status` | Show the current version |
 | `hyprshare daemon status` | Ask the daemon whether it is running |
 | `hyprshare daemon stop` | Ask the daemon to stop |
-| `hyprshare daemon inbox list` | List the inbox listeners of the daemon |
-| `hyprshare daemon inbox start` | Let the daemon receive files into a directory |
-| `hyprshare daemon inbox stop <id>` | Stop one inbox listener of the daemon |
+| `hyprshare daemon inbox list --json` | List the inbox listeners with `{count, listeners:[{id, host, port, destination, running}]}` |
+| `hyprshare daemon inbox start [--host <host>] [--port <port>] [--to <dir>] [--token <token>] [--json]` | Let the daemon receive files into a directory |
+| `hyprshare daemon inbox stop <id> [--json]` | Stop one inbox listener of the daemon |
 | `hyprshare web serve [--port <port>] [--host <address>] [--detach]` | Serve the REST API of the web interface (foreground, or detached with `--detach`) |
 | `hyprshare web status [--port <port>] [--json]` | Report the server state, pid, port and version; flags a foreign process holding the port |
 | `hyprshare web stop [--json]` | Stop the recorded web server |
