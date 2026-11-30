@@ -221,7 +221,15 @@ model::DoctorReport Doctor::run(
   const auto receive_dir = inspect_receive_dir(effective_config);
   const auto discovery_status = core::inspect_discovery_status(runner_);
 
-  report.facts["wayland_session"] = env_equals("XDG_SESSION_TYPE", "wayland");
+  // "Am I in a Wayland session" must not hinge on XDG_SESSION_TYPE alone: it is
+  // absent in plenty of correctly-working setups (terminals spawned by the
+  // compositor, launchers, CI shells), which used to report "Wayland session not
+  // detected" while the `env.wayland_display` check in the same report passed —
+  // and that false negative disabled the portal capture planning.
+  const char* wayland_display = std::getenv("WAYLAND_DISPLAY");
+  report.facts["wayland_session"] =
+    env_equals("XDG_SESSION_TYPE", "wayland") ||
+    (wayland_display != nullptr && *wayland_display != '\0');
   report.facts["hyprland_desktop"] = env_contains("XDG_CURRENT_DESKTOP", "hyprland") || std::getenv("HYPRLAND_INSTANCE_SIGNATURE") != nullptr;
   report.facts["config_loaded"] = config.has_value();
   report.facts["systemctl_available"] = runner_.command_exists("systemctl");

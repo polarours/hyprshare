@@ -9,6 +9,7 @@ import Services from './pages/Services'
 import Tools from './pages/Tools'
 import DeviceDetail from './pages/DeviceDetail'
 import SettingsPage from './pages/Settings'
+import Diagnostics from './pages/Diagnostics'
 import { Icon } from './components/Icon'
 import { ThemeProvider, useTheme, type ThemePreference } from './theme'
 import './App.css'
@@ -106,6 +107,9 @@ function Shell() {
             <NavLink to="/tools" className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
               <Icon name="tools" /><span>Tools</span>
             </NavLink>
+            <NavLink to="/diagnostics" className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
+              <Icon name="shield" /><span>Diagnostics</span>
+            </NavLink>
             <NavLink to="/settings" className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
               <Icon name="settings" /><span>Settings</span>
             </NavLink>
@@ -128,6 +132,7 @@ function Shell() {
               <Route path="/tools" element={<Tools />} />
               <Route path="/this-device" element={<DeviceDetail />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/diagnostics" element={<Diagnostics />} />
             </Routes>
           </div>
         </main>

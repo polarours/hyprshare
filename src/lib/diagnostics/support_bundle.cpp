@@ -145,7 +145,22 @@ std::expected<SupportBundle, std::string> write_support_bundle(
 
   std::error_code error;
   if (std::filesystem::exists(bundle.directory, error)) {
-    return std::unexpected("support bundle output already exists: " + bundle.directory.string());
+    // A directory picker can only return paths that already exist, so pointing
+    // `--to` at a folder must not be an error: write a timestamped bundle
+    // inside it instead. Only a leftover bundle directory of the same name is
+    // refused, so a retry never mixes two runs together.
+    const bool is_directory = std::filesystem::is_directory(bundle.directory, error);
+    const bool empty = is_directory && std::filesystem::is_empty(bundle.directory, error);
+    if (!empty) {
+      const auto stamp = std::to_string(
+        std::chrono::duration_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now().time_since_epoch())
+          .count());
+      bundle.directory = bundle.directory / ("hyprshare-support-" + stamp);
+      if (std::filesystem::exists(bundle.directory, error)) {
+        return std::unexpected("support bundle output already exists: " + bundle.directory.string());
+      }
+    }
   }
   std::filesystem::create_directories(bundle.directory, error);
   if (error) {

@@ -426,6 +426,73 @@ int main(int argc, char** argv) {
       "web status should report not running after stop: " + after.output);
   }
 
+  // "Wayland session" must not contradict the rest of the report: it used to be
+  // derived from XDG_SESSION_TYPE alone, so a shell that only had
+  // WAYLAND_DISPLAY showed "Wayland session not detected" next to a passing
+  // "Wayland display is available" — and the false negative switched off portal
+  // capture planning.
+  {
+    const std::string binary_quoted = "'" + binary + "'";
+
+    // Only WAYLAND_DISPLAY: must count as a Wayland session.
+    const std::string via_display =
+      "HOME='" + test_home + "' WAYLAND_DISPLAY=wayland-1 " + binary_quoted +
+      " doctor --json 2>&1";
+    if (FILE* pipe = popen(via_display.c_str(), "r")) {
+      std::string output;
+      char buffer[4096];
+      while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+        output += buffer;
+      }
+      pclose(pipe);
+      expect(output.find("\"wayland_session\":true") != std::string::npos,
+        "WAYLAND_DISPLAY alone should count as a Wayland session: " + output.substr(0, 200));
+    }
+
+    // Neither signal: must not claim a Wayland session.
+    const std::string via_nothing =
+      "env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE HOME='" + test_home + "' " +
+      binary_quoted + " doctor --json 2>&1";
+    if (FILE* pipe = popen(via_nothing.c_str(), "r")) {
+      std::string output;
+      char buffer[4096];
+      while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+        output += buffer;
+      }
+      pclose(pipe);
+      expect(output.find("\"wayland_session\":false") != std::string::npos,
+        "without either signal the report must not claim a Wayland session: " +
+          output.substr(0, 200));
+    }
+  }
+
+  // `support bundle --to <dir>` has to accept an existing directory: a folder
+  // picker can only return paths that already exist, so refusing them made the
+  // desktop action impossible to complete.
+  {
+    const std::filesystem::path bundle_parent =
+      std::filesystem::path(test_home) / "bundle_parent";
+    std::filesystem::create_directories(bundle_parent);
+
+    const auto first = run_hyprshare(binary,
+      "support bundle --to '" + bundle_parent.string() + "' --json");
+    expect(first.exit_code == 0,
+      "`support bundle` should accept an existing directory: " + first.output);
+    expect(first.output.find("\"directory\":\"" + bundle_parent.string() + "\"") !=
+             std::string::npos,
+      "the first bundle should land in the chosen directory: " + first.output);
+    expect(std::filesystem::exists(bundle_parent / "summary.txt"),
+      "the bundle should contain a summary");
+
+    // A second run must not overwrite the first: it writes a timestamped child.
+    const auto second = run_hyprshare(binary,
+      "support bundle --to '" + bundle_parent.string() + "' --json");
+    expect(second.exit_code == 0,
+      "a second bundle into a used directory should succeed: " + second.output);
+    expect(second.output.find("hyprshare-support-") != std::string::npos,
+      "the second bundle should go into a timestamped subdirectory: " + second.output);
+  }
+
   // `config set` must refuse values the application itself would reject, using
   // the validator's own message, instead of writing them to the file.
   {

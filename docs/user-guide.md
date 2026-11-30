@@ -157,6 +157,21 @@ hyprshare check
 hyprshare support bundle --to ./support-bundle
 ```
 
+`support bundle --to` accepts a directory that already exists and writes the
+bundle into it; when that directory is not empty, the bundle goes into a
+timestamped `hyprshare-support-<epoch>/` child so two runs never mix.
+
+The desktop app's **Diagnostics** page shows the same report: the pass/warn/fail
+totals, every check that did not pass together with the remediation the CLI
+suggests for it, all environment facts, and a *Write a support bundle* action
+that writes into a folder you pick. It is the only place the remediation text is
+visible without reading the terminal.
+
+`session.wayland` is derived from `XDG_SESSION_TYPE=wayland` **or** a non-empty
+`WAYLAND_DISPLAY`, because the first alone is missing in plenty of working setups
+(launchers, compositor-spawned terminals) and reporting "Wayland session not
+detected" there also disabled portal screen-capture planning.
+
 ### Backends and App Compatibility
 
 ```bash

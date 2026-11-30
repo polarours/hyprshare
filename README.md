@@ -131,7 +131,7 @@ Light, dark, and follow-system themes are one click away in every page.
 |---|---|---|
 | **CLI** | `hyprshare --help` | 34 commands, the single source of truth |
 | **TUI** | `hyprshare-tui` | ratatui interface — dashboard, inbox, clipboard, devices, sessions, capture backends |
-| **Desktop** | `hyprshare-desktop` | Tauri window, eight main pages, light/dark/system themes |
+| **Desktop** | `hyprshare-desktop` | Tauri window, ten pages including Diagnostics, light/dark/system themes |
 | **Web** | `hyprshare web serve` | REST API + React frontend at `http://127.0.0.1:8080/` |
 
 Every front-end is a subprocess caller of the CLI.

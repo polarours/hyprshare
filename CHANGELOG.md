@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **New Diagnostics page in the desktop app.** `doctor`, `check` and
+  `support bundle` had no interface at all, so the remediation advice each failing
+  check carries was only visible to someone running the CLI. The page shows the
+  pass/warn/fail totals, every check that did not pass with its remediation text,
+  all 23 environment facts, and a *Write a support bundle* action that writes into
+  a folder you pick and reports the directory it actually used.
+- **`support bundle --to <dir>` no longer refuses an existing directory.** It
+  errored on any path that existed, and a folder picker can only return paths
+  that already exist — the desktop action could never have completed. An empty
+  directory now receives the bundle directly; a used one gets a timestamped
+  `hyprshare-support-<epoch>/` child so two runs never mix. Covered by a test
+  that runs it twice.
+- **`session.wayland` no longer contradicts the rest of the health report.** It
+  was derived from `XDG_SESSION_TYPE` alone, so a shell that only had
+  `WAYLAND_DISPLAY` reported "Wayland session not detected" (severity error)
+  directly above a passing "Wayland display is available". Worse than cosmetic:
+  `planner.cpp` uses that fact to decide whether portal screen capture is
+  applicable, so a real Hyprland user could be told capture was unavailable.
+  Either signal now counts, with a test covering both directions.
 - **Remote input injection is real now, and honest about what it can do.** The
   server recorded events and stated in a comment that injection needed a backend
   "this package does not ship"; it now applies keyboard events through `wtype`
