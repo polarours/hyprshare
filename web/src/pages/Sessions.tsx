@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import {
-  runJson, runAction, serveSession, desktopAvailable,
+  runJson, runAction, serveSession, stopServeSession, pickPath, savePath, desktopAvailable,
   type ServeSessionInfo,
 } from '../api'
 import { PageHeader, Group, Row, StatusBanner, EmptyState, ActionButton } from '../components/ui'
@@ -44,6 +44,8 @@ function Sessions() {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [detail, setDetail] = useState<SessionDetail | null>(null)
   const [verified, setVerified] = useState<boolean | null>(null)
+  const [fetchAddress, setFetchAddress] = useState('')
+  const [fetchToken, setFetchToken] = useState('')
 
   const load = async () => {
     try {
@@ -80,6 +82,60 @@ function Sessions() {
       setServing(info)
       setExpanded(null)
       setMessage(`Serving ${sessionId} on ${info.address}.`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  const stopServing = async () => {
+    if (!serving) return
+    setError(null)
+    setMessage(null)
+    try {
+      await stopServeSession(serving.pid)
+      setServing(null)
+      setMessage('Session server stopped.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  /** Writes the staged session into a single bundle file. */
+  const exportSession = async (session: Session) => {
+    const target = await savePath(`${session.session_id}.tar.gz`, 'Where to save the session bundle')
+    if (!target) return
+    setError(null)
+    setMessage(null)
+    try {
+      const raw = await runAction(['session', 'export', session.session_id, '--to', target, '--json'])
+      const parsed = safeParse(raw) as { bundle_path?: string } | null
+      setMessage(`Exported to ${parsed?.bundle_path ?? target}`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
+  /** Receives a session that another device is serving. */
+  const fetchSession = async () => {
+    if (!fetchAddress.trim() || !fetchToken.trim()) return
+    const destination = await pickPath('folder')
+    if (!destination) return
+    setError(null)
+    setMessage(null)
+    try {
+      const raw = await runAction([
+        'session', 'fetch', fetchAddress.trim(),
+        '--token', fetchToken.trim(),
+        '--to', destination,
+        '--json',
+      ])
+      const parsed = safeParse(raw) as
+        | { destination_path?: string; copied_file_count?: number; copied_bytes?: number }
+        | null
+      setMessage(
+        `Received ${parsed?.copied_file_count ?? 0} file(s), ${parsed?.copied_bytes ?? 0} byte(s) into ${parsed?.destination_path ?? destination}`,
+      )
+      await load()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
@@ -157,6 +213,13 @@ function Sessions() {
                       </ActionButton>
                       <ActionButton
                         variant="secondary"
+                        icon="archive"
+                        onClick={() => exportSession(session)}
+                      >
+                        Export
+                      </ActionButton>
+                      <ActionButton
+                        variant="secondary"
                         icon="trash"
                         onClick={() => act(['session', 'delete', session.session_id], 'Session deleted')}
                       >
@@ -210,11 +273,65 @@ function Sessions() {
               hyprshare session fetch {serving.address} --token {serving.token} --to ~/Downloads
             </code>
             <div className="row-sub">Token: <span className="mono">{serving.token}</span></div>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <ActionButton variant="secondary" icon="stop" onClick={stopServing}>
+                Stop sharing
+              </ActionButton>
+            </div>
           </div>
         </Group>
       )}
+      <Group title="Receive a session" hint="Fetch a share another device is serving on.">
+        <Row
+          icon="network"
+          title="Server address"
+          sub="host:port shown by the device that is serving"
+          right={
+            <input
+              className="text-input"
+              value={fetchAddress}
+              placeholder="192.168.1.50:28556"
+              aria-label="Fetch address"
+              disabled={!desktopAvailable()}
+              onChange={e => setFetchAddress(e.target.value)}
+            />
+          }
+        />
+        <Row
+          icon="shield"
+          title="Token"
+          sub="The token the sender handed you"
+          right={
+            <input
+              className="text-input"
+              value={fetchToken}
+              placeholder="token"
+              aria-label="Fetch token"
+              disabled={!desktopAvailable()}
+              onChange={e => setFetchToken(e.target.value)}
+            />
+          }
+        />
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <ActionButton
+            icon="send"
+            disabled={!desktopAvailable() || !fetchAddress.trim() || !fetchToken.trim()}
+            onClick={fetchSession}
+          >
+            Choose folder &amp; fetch
+          </ActionButton>
+        </div>
+      </Group>
     </>
   )
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
 }
 
 export default Sessions

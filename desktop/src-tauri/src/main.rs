@@ -10,6 +10,24 @@ use serde::Serialize;
 /// a launcher, whose PATH may not include the developer build directory, so
 /// resolving "hyprshare" through PATH alone made every action fail with
 /// "failed to run hyprshare" when started outside a shell.
+/// Terminates a session server started by `serve_session`. Without this the
+/// desktop app could start sharing and had no way to stop it.
+#[tauri::command]
+fn stop_session_serve(pid: i32) -> Result<(), String> {
+    if pid <= 0 {
+        return Err("invalid pid".into());
+    }
+    let status = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .map_err(|e| format!("failed to signal the session server: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("the session server (pid {pid}) is no longer running"))
+    }
+}
+
 fn hyprshare_binary() -> &'static str {
     static RESOLVED: OnceLock<String> = OnceLock::new();
     RESOLVED.get_or_init(|| {
@@ -212,7 +230,8 @@ fn main() {
             cli,
             upload_files,
             app_info,
-            serve_session
+            serve_session,
+            stop_session_serve
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

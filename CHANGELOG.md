@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **The Sessions page covers the whole handover.** It could start a session
+  server but never stop one, and exporting or receiving needed the terminal.
+  It now has *Export* (writes the bundle to a file you pick), *Stop sharing*
+  (terminates the background server via a new `stop_session_serve` command — the
+  pid was already known but there was no way to signal it), and a *Receive a
+  session* panel that takes an address plus token and fetches into a folder you
+  choose.
+  Verified: the buttons emit exactly `session export <id> --to <picked> --json`,
+  `session fetch <addr> --token <token> --to <picked> --json`,
+  `serve_session …` and `stop_session_serve pid=…`; a real export produced a
+  570-byte bundle containing the session tree, `session import` restored it as a
+  new session, and a real fetch pulled 23 bytes across from a live server.
+  A CLI test covers the export → import round trip.
 - **Inbox listeners are visible and manageable in the desktop app.** `daemon inbox
   list/start/stop` had no interface, and `list --json` reported only
   `{"count":N}` — the daemon already returned per-listener details

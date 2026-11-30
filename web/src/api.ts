@@ -314,6 +314,15 @@ export async function serveSession(sessionId: string, port: number): Promise<Ser
   return invoke<ServeSessionInfo>('serve_session', { sessionId, port })
 }
 
+/** Stop a session server started by serveSession (desktop only). */
+export async function stopServeSession(pid: number): Promise<void> {
+  if (!inTauri()) {
+    throw new Error('Stopping a session server requires the desktop app.')
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('stop_session_serve', { pid })
+}
+
 /**
  * Pick a file or folder path. In the desktop app this opens the native file
  * dialog; in the browser it falls back to a prompt so pages keep working.

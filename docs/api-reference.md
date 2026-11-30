@@ -50,11 +50,11 @@
 | `hyprshare session delete <id>` | Delete a session |
 | `hyprshare session prune` | Remove old sessions |
 | `hyprshare session verify <id>` | Verify session payload integrity |
-| `hyprshare session serve <id>` | Serve session files |
+| `hyprshare session serve <id>` | Serve session files (stays in the foreground) |
 | `hyprshare session fetch <host:port>` | Fetch remote session |
+| `hyprshare session export <id> [--to <bundle>] [--json]` | Export a session bundle (`{session_id, stage_path, bundle_path}`) |
+| `hyprshare session import <bundle> [--json]` | Import a session bundle as a new session |
 | `hyprshare session inspect <host:port>` | Inspect remote session |
-| `hyprshare session export <id>` | Export a session bundle |
-| `hyprshare session import <bundle>` | Import a session bundle |
 | `hyprshare session receive <id>` | Receive a shared session |
 
 ### Peer Management

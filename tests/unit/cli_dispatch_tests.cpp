@@ -466,6 +466,48 @@ int main(int argc, char** argv) {
     }
   }
 
+  // A staged session must survive as a portable bundle and come back in: the
+  // desktop app exposes Export, and the bundle is what a user hands over when the
+  // two machines cannot reach each other.
+  {
+    const std::filesystem::path share_src = std::filesystem::path(test_home) / "bundle_src";
+    std::filesystem::create_directories(share_src);
+    { std::ofstream sample(share_src / "portable.txt"); sample << "portable payload\n"; }
+
+    const auto staged = run_hyprshare(binary, "share file '" + (share_src / "portable.txt").string() + "' --json");
+    expect(staged.exit_code == 0, "staging a file should succeed: " + staged.output);
+
+    const auto listed = run_hyprshare(binary, "session list --json");
+    std::string session_id;
+    {
+      const auto id_pos = listed.output.find("\"session_id\":\"");
+      if (id_pos != std::string::npos) {
+        const auto start = id_pos + 14;
+        const auto end = listed.output.find('"', start);
+        if (end != std::string::npos) {
+          session_id = listed.output.substr(start, end - start);
+        }
+      }
+    }
+    expect(!session_id.empty(), "the staged session should appear in the list: " + listed.output);
+
+    const std::filesystem::path bundle = std::filesystem::path(test_home) / "portable.tar.gz";
+    const auto exported = run_hyprshare(binary,
+      "session export " + session_id + " --to '" + bundle.string() + "' --json");
+    expect(exported.exit_code == 0, "`session export` should succeed: " + exported.output);
+    expect(exported.output.find("\"bundle_path\":\"" + bundle.string() + "\"") != std::string::npos,
+      "the export should report where it wrote the bundle: " + exported.output);
+    expect(std::filesystem::exists(bundle) &&
+             std::filesystem::file_size(bundle) > 0,
+      "the bundle file should exist and not be empty");
+
+    const auto imported = run_hyprshare(binary,
+      "session import '" + bundle.string() + "' --json");
+    expect(imported.exit_code == 0, "`session import` should accept its own bundle: " + imported.output);
+    expect(imported.output.find("\"session_id\":\"") != std::string::npos,
+      "the import should report the new session id: " + imported.output);
+  }
+
   // Daemon inbox listeners: `list --json` used to report only a count, so no UI
   // could show which listener owned which port, and start/stop ignored --json.
   // A private XDG_RUNTIME_DIR keeps the test away from a real running daemon.

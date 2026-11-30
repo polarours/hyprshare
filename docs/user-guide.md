@@ -61,7 +61,20 @@ hyprshare share folder ./documents
 hyprshare share file ./large-file.zip --stage
 hyprshare session list
 hyprshare session serve <session-id> --port 28555
+
+# Hand the session over as one file when the two machines cannot reach each
+# other, and bring it back in on the other side
+hyprshare session export <session-id> --to ./share.tar.gz
+hyprshare session import ./share.tar.gz
 ```
+
+`session serve` stays in the foreground; the desktop app starts it for you and
+gives you a one-line fetch command with a generated token.
+
+The desktop **Sessions** page covers the whole handover: *Serve* starts a
+background server and shows the command the receiver should run, *Stop sharing*
+terminates it, *Export* writes the bundle to a file you pick, and *Receive a
+session* takes an address plus token and fetches into a folder you choose.
 
 ### Receiving Files
 
