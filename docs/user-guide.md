@@ -79,11 +79,15 @@ session* takes an address plus token and fetches into a folder you choose.
 ### Receiving Files
 
 ```bash
-# Start inbox server
+# Start an inbox receiver (stays in the foreground)
 hyprshare inbox serve --port 28556
 
-# Receive with token
-hyprshare inbox serve --port 28556 --token my-secret-token
+# Receive with a token
+hyprshare inbox serve --port 28556 --token <token>
+
+# Keep receiving until idle — `--count 0` requires a timeout, otherwise the
+# receiver refuses to start and says so
+hyprshare inbox serve --port 28556 --count 0 --timeout 300
 
 # Check inbox status
 hyprshare inbox status
@@ -91,6 +95,24 @@ hyprshare inbox status
 # View receive history
 hyprshare inbox history
 ```
+
+### Sending Files to Another Device
+
+`inbox put` is the path that actually leaves the machine:
+
+```bash
+# Push one or more files into the other device's receiver
+hyprshare inbox put 192.168.1.50:28556 ./report.pdf ./photo.jpg
+
+# With a token, and to a receiver found over mDNS instead of an address
+hyprshare inbox put 192.168.1.50:28556 ./report.pdf --token <token>
+hyprshare inbox put --to-discovered "Debian Laptop" ./report.pdf
+```
+
+The desktop **File Transfer** page separates the two clearly: *Copy into this
+machine's inbox* only copies files into the local receive directory (nothing
+leaves the computer), while *Send to another device* pushes the files you picked
+into a remote receiver address you type in.
 
 ## Device Management
 

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **The File Transfer page can finally send to another machine.** Its "Send files"
+  panel only copied files into the *local* receive directory while telling the
+  user "Sent N file(s) to the inbox" — nothing ever left the computer, and
+  `inbox put` (the one command that actually transfers over the network) had no
+  UI at all. The page now has a *Send to another device* group with a multi-file
+  picker, receiver address and optional token, reporting the real byte count; the
+  local panel is relabelled *Copy into this machine's inbox* with a hint that
+  says so.
+- **A missing optional field no longer blanks the page.** `FileTransfer` read
+  `status.advertised_hosts.length` unconditionally, so an `inbox status` reply
+  without that field threw during render and left a white screen; it now
+  tolerates the field being absent.
+  Verified with a real receiver: `inbox put` pushed files over loopback and the
+  bytes landed in the destination, a refused port errors instead of pretending,
+  and a CLI test covers both.
 - **The Sessions page covers the whole handover.** It could start a session
   server but never stop one, and exporting or receiving needed the terminal.
   It now has *Export* (writes the bundle to a file you pick), *Stop sharing*

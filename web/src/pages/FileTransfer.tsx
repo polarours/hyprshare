@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { api, uploadFiles, runJson, runAction, pickPath, desktopAvailable, type Inbox } from '../api'
+import { api, uploadFiles, runJson, runAction, pickPath, pickFiles, desktopAvailable, type Inbox } from '../api'
 import { Icon } from '../components/Icon'
 import { PageHeader, Group, Row, StatusBanner, EmptyState, ActionButton } from '../components/ui'
 
@@ -24,6 +24,10 @@ interface HistoryEntry {
 
 function FileTransfer() {
   const [files, setFiles] = useState<File[]>([])
+  const [putAddress, setPutAddress] = useState('')
+  const [putToken, setPutToken] = useState('')
+  const [putFiles, setPutFiles] = useState<string[]>([])
+  const [putBusy, setPutBusy] = useState(false)
   const [inbox, setInbox] = useState<Inbox | null>(null)
   const [status, setStatus] = useState<InboxStatus | null>(null)
   const [history, setHistory] = useState<HistoryEntry[]>([])
@@ -80,6 +84,35 @@ function FileTransfer() {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setUploading(false)
+    }
+  }
+
+  /** Pushes the chosen files into another device's inbox receiver. */
+  const sendToDevice = async () => {
+    if (putFiles.length === 0 || !putAddress.trim()) return
+    setError(null)
+    setMessage(null)
+    setPutBusy(true)
+    try {
+      const args = ['inbox', 'put', putAddress.trim(), ...putFiles]
+      if (putToken.trim()) {
+        args.push('--token', putToken.trim())
+      }
+      args.push('--json')
+      const raw = await runAction(args)
+      const parsed = safeParse(raw) as
+        | { upload_count?: number; bytes_sent?: number; uploads?: Array<{ bytes_sent?: number }> }
+        | null
+      const count = parsed?.upload_count ?? putFiles.length
+      const bytes =
+        parsed?.bytes_sent ?? (parsed?.uploads ?? []).reduce((sum, u) => sum + (u.bytes_sent ?? 0), 0)
+      setMessage(`Sent ${count} file(s), ${bytes} byte(s) to ${putAddress.trim()}`)
+      setPutFiles([])
+      await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setPutBusy(false)
     }
   }
 
@@ -153,7 +186,7 @@ function FileTransfer() {
               icon="network"
               title="Listen address"
               sub={`${status.default_host}:${status.default_port}`}
-              value={status.advertised_hosts.length ? `${status.advertised_hosts.length} addresses` : '—'}
+              value={status.advertised_hosts?.length ? `${status.advertised_hosts.length} addresses` : '—'}
             />
           </>
         ) : (
@@ -169,12 +202,15 @@ function FileTransfer() {
         )}
       </Group>
 
-      <Group title="Send files">
+      <Group
+        title="Copy into this machine's inbox"
+        hint="These files stay on this computer — they are copied into the receive directory, not sent anywhere."
+      >
         <div className="dropzone">
           <input type="file" multiple onChange={handleFileChange} id="file-input" style={{ display: 'none' }} />
           <div className="drop-icon"><Icon name="upload" /></div>
-          <div className="drop-title">Choose files to send</div>
-          <div className="drop-hint">They will be placed in the inbox receive directory.</div>
+          <div className="drop-title">Choose files to copy</div>
+          <div className="drop-hint">They are placed in the inbox receive directory on this machine.</div>
           <label htmlFor="file-input" className="btn"><Icon name="file" /> Select Files</label>
         </div>
       </Group>
@@ -193,13 +229,78 @@ function FileTransfer() {
           <div className="row" style={{ justifyContent: 'flex-end' }}>
             <ActionButton variant="secondary" icon="trash" onClick={() => setFiles([])} disabled={uploading}>Clear</ActionButton>
             <span style={{ marginLeft: 10 }}>
-              <ActionButton icon="send" onClick={handleUpload} disabled={uploading}>
-                {uploading ? 'Sending…' : 'Send files'}
+              <ActionButton icon="upload" onClick={handleUpload} disabled={uploading}>
+                {uploading ? 'Copying…' : 'Copy into inbox'}
               </ActionButton>
             </span>
           </div>
         </Group>
       )}
+
+      <Group
+        title="Send to another device"
+        hint="Pushes the files straight into that device's inbox receiver — this is the one that leaves the machine."
+      >
+        <Row
+          icon="network"
+          title="Receiver address"
+          sub="host:port of the other device's inbox receiver"
+          right={
+            <input
+              className="text-input"
+              value={putAddress}
+              placeholder="192.168.1.50:28556"
+              aria-label="Send address"
+              disabled={!desktopAvailable() || putBusy}
+              onChange={e => setPutAddress(e.target.value)}
+            />
+          }
+        />
+        <Row
+          icon="shield"
+          title="Token"
+          sub="Only if the receiver requires one"
+          right={
+            <input
+              className="text-input"
+              value={putToken}
+              placeholder="optional"
+              aria-label="Send token"
+              disabled={!desktopAvailable() || putBusy}
+              onChange={e => setPutToken(e.target.value)}
+            />
+          }
+        />
+        <Row
+          icon="file"
+          title={putFiles.length === 0 ? 'No files chosen' : `${putFiles.length} file(s) chosen`}
+          sub={putFiles.length === 0 ? 'Choose what to push to the other device' : putFiles.join(', ')}
+          right={
+            <div className="row-inline-inputs">
+              <ActionButton
+                variant="secondary"
+                icon="file"
+                disabled={!desktopAvailable() || putBusy}
+                onClick={async () => {
+                  const picked = await pickFiles()
+                  if (picked.length > 0) setPutFiles(picked)
+                }}
+              >
+                Choose files…
+              </ActionButton>
+              <ActionButton
+                icon="send"
+                disabled={
+                  !desktopAvailable() || putBusy || putFiles.length === 0 || !putAddress.trim()
+                }
+                onClick={sendToDevice}
+              >
+                {putBusy ? 'Sending…' : 'Send'}
+              </ActionButton>
+            </div>
+          }
+        />
+      </Group>
 
       <Group title="Share a file, folder, or clipboard">
         <Row
@@ -241,6 +342,14 @@ function FileTransfer() {
       {inbox && <div className="hint-text">Inbox reports {inbox.history_entries} history entries.</div>}
     </>
   )
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
 }
 
 export default FileTransfer

@@ -466,6 +466,45 @@ int main(int argc, char** argv) {
     }
   }
 
+  // `inbox put` is the only transfer path that actually leaves the machine, so
+  // the test drives a real receiver on loopback and checks the bytes arrive.
+  {
+    const std::filesystem::path recv_dir = std::filesystem::path(test_home) / "put_received";
+    std::filesystem::create_directories(recv_dir);
+
+    const std::string serve_command =
+      "HOME='" + test_home + "' '" + binary +
+      "' inbox serve --host 127.0.0.1 --port 28982 --to '" + recv_dir.string() +
+      "' --count 2 --timeout 30 >/dev/null 2>&1 &";
+    std::system(serve_command.c_str());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+
+    const std::filesystem::path push_one = std::filesystem::path(test_home) / "push_one.txt";
+    { std::ofstream file(push_one); file << "one\n"; }
+
+    // A refused connection has to be an error, not a silent success.
+    const auto refused = run_hyprshare(binary, "inbox put 127.0.0.1:28983 '" + push_one.string() + "' --json");
+    expect(refused.exit_code != 0,
+      "`inbox put` must fail when nothing is listening: " + refused.output);
+
+    RunResult pushed;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+      pushed = run_hyprshare(binary,
+        "inbox put 127.0.0.1:28982 '" + push_one.string() + "' --json");
+      if (pushed.exit_code == 0) {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    }
+    expect(pushed.exit_code == 0, "`inbox put` should reach the receiver: " + pushed.output);
+    expect(pushed.output.find("\"bytes_sent\":") != std::string::npos,
+      "the upload should report the byte count: " + pushed.output);
+    expect(pushed.output.find("\"sha256\":\"") != std::string::npos,
+      "the upload should report a checksum: " + pushed.output);
+    expect(std::filesystem::exists(recv_dir / "push_one.txt"),
+      "the receiver should hold the pushed file");
+  }
+
   // A staged session must survive as a portable bundle and come back in: the
   // desktop app exposes Export, and the bundle is what a user hands over when the
   // two machines cannot reach each other.

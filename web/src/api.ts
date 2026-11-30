@@ -354,6 +354,22 @@ export async function savePath(defaultName: string, label: string): Promise<stri
   return answer && answer.trim() ? answer.trim() : null
 }
 
+/** Ask for several files at once. Returns an empty list when the user cancels. */
+export async function pickFiles(): Promise<string[]> {
+  if (inTauri()) {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const picked = await open({ multiple: true, title: 'Choose files to send' })
+    if (typeof picked === 'string') return [picked]
+    return Array.isArray(picked) ? picked : []
+  }
+  const answer = window.prompt('File paths to send (comma separated):')
+  if (!answer) return []
+  return answer
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean)
+}
+
 /** Run a CLI command with --json and parse the result (cached, read-only). */
 export async function runJson<T = unknown>(args: string[], cacheMs: number = DEFAULT_TTL_MS): Promise<T> {
   const text = await runCommand(args, cacheMs)
