@@ -1,20 +1,48 @@
 #include "cmd_sync.hpp"
 
+#include <array>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <thread>
+#include <unistd.h>
 
 #include "command_utils.hpp"
 #include "output_json.hpp"
 #include "output_text.hpp"
 #include "hyprshare/sync/file_sync.hpp"
+#include "hyprshare/util/string.hpp"
 
 namespace hyprshare::cli {
 
 namespace {
+
+std::filesystem::path sync_pid_file(const CommandContext& ctx) {
+  return ctx.paths.state_dir / "sync" / "daemon.pid";
+}
+
+int read_pid(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  int pid = -1;
+  file >> pid;
+  return pid;
+}
+
+bool process_alive(const int pid) {
+  return pid > 0 && kill(pid, 0) == 0;
+}
+
+std::string self_executable_path() {
+  std::array<char, 4096> buffer{};
+  const ssize_t length = readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
+  if (length <= 0) {
+    return "hyprshare";
+  }
+  return std::string(buffer.data(), static_cast<std::size_t>(length));
+}
 
 // Rules are persisted as one JSON object per line under the state dir, so a
 // `sync add` survives into the next CLI invocation. The service itself keeps
@@ -94,27 +122,100 @@ std::expected<int, std::string> handle_sync(CommandContext& ctx, std::vector<std
   // Every CLI call is a fresh process; rehydrate rules from disk first.
   load_rules(ctx, service);
 
-  if (args[1] == "start") {
-    auto result = service.start();
-    if (!result.has_value()) {
-      std::cerr << "error: " << result.error() << "\n";
+  // The foreground worker behind `sync start`. It has to be a separate process:
+  // `start` used to call service.start() in a process that exited immediately,
+  // so `status` (a new process) always reported "stopped".
+  if (args[1] == "_daemon") {
+    auto started = service.start();
+    if (!started.has_value()) {
+      std::cerr << "error: " << started.error() << "\n";
       return 1;
     }
-    std::cout << "File sync service started" << std::endl;
+    std::size_t ticks = 0;
+    while (service.is_running()) {
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      // Pick up rules added or removed by another CLI call.
+      if (++ticks % 5 == 0) {
+        load_rules(ctx, service);
+      }
+    }
+    return 0;
+  }
+
+  if (args[1] == "start") {
+    const int existing = read_pid(sync_pid_file(ctx));
+    if (process_alive(existing)) {
+      if (ctx.json) {
+        std::cout << "{\"status\":\"already_running\",\"pid\":" << existing << "}\n";
+      } else {
+        std::cout << "File sync service is already running (pid " << existing << ")\n";
+      }
+      return 0;
+    }
+
+    std::error_code error;
+    std::filesystem::create_directories(ctx.paths.state_dir / "sync", error);
+    std::filesystem::remove(sync_pid_file(ctx), error);
+
+    const auto pid = ctx.runner.spawn_detached_shell(
+      hyprshare::util::shell_quote(self_executable_path()) + " sync _daemon");
+    if (!pid.has_value()) {
+      std::cerr << "error: " << pid.error() << "\n";
+      return 1;
+    }
+    {
+      std::ofstream pid_file(sync_pid_file(ctx));
+      pid_file << *pid << "\n";
+    }
+
+    if (ctx.json) {
+      std::cout << "{\"status\":\"started\",\"pid\":" << *pid << ",\"rules\":"
+                << service.list_rules().size() << "}\n";
+    } else {
+      std::cout << "File sync service started (pid " << *pid << ")\n";
+      std::cout << "Stop it with: hyprshare sync stop\n";
+    }
     return 0;
   }
 
   if (args[1] == "stop") {
-    service.stop();
-    std::cout << "File sync service stopped\n";
+    const int pid = read_pid(sync_pid_file(ctx));
+    const bool was_running = process_alive(pid);
+    if (was_running) {
+      kill(pid, SIGTERM);
+    }
+    std::error_code error;
+    std::filesystem::remove(sync_pid_file(ctx), error);
+    if (ctx.json) {
+      std::cout << "{\"status\":\"" << (was_running ? "stopped" : "not_running")
+                << "\",\"pid\":" << (was_running ? pid : 0) << "}\n";
+    } else {
+      std::cout << "File sync service " << (was_running ? "stopped" : "was not running")
+                << "\n";
+    }
     return 0;
   }
 
   if (args[1] == "status") {
+    const int pid = read_pid(sync_pid_file(ctx));
+    const bool running = process_alive(pid);
+    if (!running) {
+      std::error_code error;
+      std::filesystem::remove(sync_pid_file(ctx), error);
+    }
+    const auto rules = service.list_rules().size();
     if (ctx.json) {
-      std::cout << "{\"status\":\"" << (service.is_running() ? "running" : "stopped") << "\"}\n";
+      std::cout << "{\"status\":\"" << (running ? "running" : "stopped") << "\"";
+      if (running) {
+        std::cout << ",\"pid\":" << pid;
+      }
+      std::cout << ",\"rules\":" << rules << "}\n";
     } else {
-      std::cout << "File sync: " << (service.is_running() ? "running" : "stopped") << "\n";
+      std::cout << "File sync: " << (running ? "running" : "stopped") << "\n";
+      if (running) {
+        std::cout << "  pid: " << pid << "\n";
+      }
+      std::cout << "  rules: " << rules << "\n";
     }
     return 0;
   }
@@ -170,7 +271,11 @@ std::expected<int, std::string> handle_sync(CommandContext& ctx, std::vector<std
       return 1;
     }
     save_rules(ctx, service);
-    std::cout << "Sync rule removed\n";
+    if (ctx.json) {
+      std::cout << "{\"status\":\"removed\",\"id\":\"" << json_escape(args[2]) << "\"}\n";
+    } else {
+      std::cout << "Sync rule removed\n";
+    }
     return 0;
   }
 
@@ -205,8 +310,30 @@ std::expected<int, std::string> handle_sync(CommandContext& ctx, std::vector<std
 
     const auto report = service.sync_now(args[2]);
     if (!report.has_value()) {
-      std::cerr << "error: " << report.error() << "\n";
+      if (ctx.json) {
+        std::cout << "{\"status\":\"error\",\"id\":\"" << json_escape(args[2])
+                  << "\",\"error\":\"" << json_escape(report.error()) << "\"}\n";
+      } else {
+        std::cerr << "error: " << report.error() << "\n";
+      }
       return 1;
+    }
+    if (ctx.json) {
+      std::cout << "{\"status\":\"" << (report->failures.empty() ? "synced" : "failed")
+                << "\",\"id\":\"" << json_escape(args[2]) << "\""
+                << ",\"files_sent\":" << report->files_sent
+                << ",\"bytes_sent\":" << report->bytes_sent
+                << ",\"files_received\":" << report->files_received
+                << ",\"bytes_received\":" << report->bytes_received
+                << ",\"failures\":[";
+      for (std::size_t i = 0; i < report->failures.size(); ++i) {
+        if (i > 0) {
+          std::cout << ",";
+        }
+        std::cout << "\"" << json_escape(report->failures[i]) << "\"";
+      }
+      std::cout << "]}\n";
+      return report->failures.empty() ? 0 : 1;
     }
     if (!report->failures.empty()) {
       for (const auto& failure : report->failures) {

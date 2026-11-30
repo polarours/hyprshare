@@ -466,6 +466,91 @@ int main(int argc, char** argv) {
     }
   }
 
+  // The sync service used to "start" inside a process that exited immediately,
+  // so `status` from any other invocation said "stopped" and the service could
+  // never actually watch anything.
+  {
+    const auto before = run_hyprshare(binary, "sync status --json");
+    expect(before.output.find("\"status\":\"stopped\"") != std::string::npos,
+      "sync status should be stopped before starting: " + before.output);
+
+    const auto started = run_hyprshare(binary, "sync start --json");
+    expect(started.output.find("\"status\":\"started\"") != std::string::npos,
+      "`sync start` should report a detached service: " + started.output);
+    expect(started.output.find("\"pid\":") != std::string::npos,
+      "`sync start` should report the pid: " + started.output);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+
+    const auto during = run_hyprshare(binary, "sync status --json");
+    expect(during.output.find("\"status\":\"running\"") != std::string::npos,
+      "sync status should see the detached service: " + during.output);
+
+    const auto stopped = run_hyprshare(binary, "sync stop --json");
+    expect(stopped.output.find("\"status\":\"stopped\"") != std::string::npos,
+      "`sync stop` should report what it stopped: " + stopped.output);
+
+    const auto after = run_hyprshare(binary, "sync status --json");
+    expect(after.output.find("\"status\":\"stopped\"") != std::string::npos,
+      "sync status should be stopped again: " + after.output);
+  }
+
+  // Adding and removing a rule must emit valid JSON, including the id field
+  // (an unquoted id made `sync remove --json` unparseable).
+  {
+    const std::filesystem::path sync_dir = std::filesystem::path(test_home) / "sync_src";
+    std::filesystem::create_directories(sync_dir);
+    { std::ofstream sample(sync_dir / "one.txt"); sample << "one\n"; }
+
+    const auto added = run_hyprshare(binary,
+      "sync add '" + sync_dir.string() + "' peer-test --address 127.0.0.1:28979 --json");
+    expect(added.exit_code == 0, "`sync add` should succeed: " + added.output);
+    expect(added.output.find("\"id\":\"sync-") != std::string::npos,
+      "`sync add` must quote the id: " + added.output);
+
+    // Pull the id back out so the remove can be targeted.
+    std::string rule_id;
+    {
+      const auto id_pos = added.output.find("\"id\":\"");
+      if (id_pos != std::string::npos) {
+        const auto start = id_pos + 6;
+        const auto end = added.output.find('"', start);
+        if (end != std::string::npos) {
+          rule_id = added.output.substr(start, end - start);
+        }
+      }
+    }
+    expect(!rule_id.empty(), "the added rule should expose its id: " + added.output);
+
+    const auto removed = run_hyprshare(binary, "sync remove " + rule_id + " --json");
+    expect(removed.exit_code == 0, "`sync remove` should succeed: " + removed.output);
+    expect(removed.output.find("\"id\":\"" + rule_id + "\"") != std::string::npos,
+      "`sync remove` must quote the id: " + removed.output);
+
+    // A missing receiver must be reported per file, not silently swallowed.
+    const auto failed = run_hyprshare(binary,
+      "sync add '" + sync_dir.string() + "' peer-test --address 127.0.0.1:28979 --json");
+    std::string second_id;
+    {
+      const auto id_pos = failed.output.find("\"id\":\"");
+      if (id_pos != std::string::npos) {
+        const auto start = id_pos + 6;
+        const auto end = failed.output.find('"', start);
+        if (end != std::string::npos) {
+          second_id = failed.output.substr(start, end - start);
+        }
+      }
+    }
+    if (!second_id.empty()) {
+      const auto now = run_hyprshare(binary, "sync now " + second_id + " --json");
+      expect(now.output.find("\"failures\":[") != std::string::npos,
+        "`sync now` should carry a failures array: " + now.output);
+      expect(now.output.find("one.txt:") != std::string::npos,
+        "the failure should name the file that did not arrive: " + now.output);
+      run_hyprshare(binary, "sync remove " + second_id);
+    }
+  }
+
   // `support bundle --to <dir>` has to accept an existing directory: a folder
   // picker can only return paths that already exist, so refusing them made the
   // desktop action impossible to complete.
@@ -565,6 +650,8 @@ int main(int argc, char** argv) {
       "mobile stop --json",
       "web status --json",
       "web stop --json",
+      "sync status --json",
+      "sync list --json",
     };
     for (const auto& args : json_commands) {
       const RunResult result = run_hyprshare(binary, args);

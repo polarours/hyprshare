@@ -206,7 +206,7 @@ hyprshare clipboard receive <session-id>
 ### File Synchronization
 
 ```bash
-# Start file sync
+# Start the sync service in the background (pid recorded, survives this shell)
 hyprshare sync start
 
 # Add sync rule
@@ -222,9 +222,21 @@ hyprshare sync now <rule-id>
 # List sync rules
 hyprshare sync list
 
-# Stop sync
+# Check and stop the service
+hyprshare sync status
 hyprshare sync stop
 ```
+
+The service runs as a detached process: `sync start` records a pid and returns,
+`sync status` reports `{status, pid, rules}`, and `sync stop` terminates it. The
+daemon re-reads `rules.jsonl` every few seconds, so rules added from another
+shell are picked up without a restart. `sync now` works whether or not the
+service is running, and reports per-file failures in `--json` instead of only
+printing them.
+
+The desktop app's **Sync** page manages the same rules: start/stop the service,
+add a rule with a folder picker, sync one rule on demand, and remove rules behind
+a confirmation.
 
 ### Clipboard Synchronization
 

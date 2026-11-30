@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Folder sync now has a UI, and its service actually runs.** `sync start` used
+  to call `service.start()` inside a process that exited immediately, so
+  `sync status` from any other invocation reported `stopped` and nothing was ever
+  watched. It is now a detached worker with a pid file, `status` reports
+  `{status, pid, rules}`, `stop` terminates it, and the daemon re-reads
+  `rules.jsonl` every few seconds so rules added elsewhere take effect without a
+  restart.
+- **`sync` emits valid JSON for every subcommand.** `start`, `stop`, `remove` and
+  `now` ignored `--json` entirely (text output), and the `now`/`remove` JSON that
+  did exist emitted the rule id unquoted — `"id":sync-5546133703897` is not
+  parseable. All of them now print proper JSON, and `sync now` reports per-file
+  failures plus sent byte counts instead of only writing them to stderr.
+- **New Sync page in the desktop app.** The whole `sync` command group had no
+  interface. The page shows the service state with start/stop, lists rules with
+  *Sync now* and *Remove* (behind a confirmation), and adds rules with a native
+  folder picker plus device id, receiver address and optional token.
+  Verified end to end: the recorded command sequence
+  (`sync add <picked> <device> --address … --json`, `sync now`, `sync remove`,
+  `sync stop`) is what the buttons emit, and a real run pushed `a.txt` into a
+  live inbox receiver.
 - **New Diagnostics page in the desktop app.** `doctor`, `check` and
   `support bundle` had no interface at all, so the remediation advice each failing
   check carries was only visible to someone running the CLI. The page shows the

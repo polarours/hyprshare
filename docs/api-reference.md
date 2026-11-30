@@ -90,12 +90,13 @@
 
 | Command | Description |
 |---------|-------------|
-| `hyprshare sync start` | Start file sync |
-| `hyprshare sync stop` | Stop file sync |
-| `hyprshare sync status` | Show file sync status |
-| `hyprshare sync add <path> <device>` | Add sync rule |
-| `hyprshare sync remove <rule-id>` | Remove sync rule |
-| `hyprshare sync list` | List sync rules |
+| `hyprshare sync start [--json]` | Start the sync service as a detached process; reports `{status, pid, rules}` |
+| `hyprshare sync stop [--json]` | Stop the sync service and clear its pid file |
+| `hyprshare sync status [--json]` | Show `{status, pid?, rules}` |
+| `hyprshare sync add <path> <device> [--address <host:port>] [--token <token>] [--json]` | Add a sync rule |
+| `hyprshare sync now <rule-id> [--json]` | Sync one rule immediately; `--json` reports `{status, files_sent, bytes_sent, failures[]}` |
+| `hyprshare sync remove <rule-id> [--json]` | Remove a sync rule |
+| `hyprshare sync list [--json]` | List sync rules |
 | `hyprshare clipboard-sync start` | Start clipboard sync |
 | `hyprshare clipboard-sync stop` | Stop clipboard sync |
 | `hyprshare clipboard-sync status` | Show clipboard sync status |
