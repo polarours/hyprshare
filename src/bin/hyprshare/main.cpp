@@ -182,7 +182,10 @@ hyprshare session receive <id> [--to <path>] [--json])");
     "hyprshare clipboard-sync <start|stop|status|push|pull|history|send|receive>\n"
     "hyprshare clipboard-sync push <content>\n"
     "hyprshare clipboard-sync send <host:port> [--token <token>] [--device <id>]\n"
-    "hyprshare clipboard-sync receive <host:port> [--token <token>]");
+    "hyprshare clipboard-sync receive <host:port> [--token <token>]\n"
+    "  send/receive talk to an inbox receiver, so the peer must run\n"
+    "  `hyprshare inbox serve --port <port>` — `clipboard-sync start` only watches\n"
+    "  the local clipboard and does not listen on a port.");
   registry.register_command("record", hyprshare::cli::handle_record,
     "hyprshare record <start|stop|pause|resume|status>\n"
     "hyprshare record start [--output <path>] [--format mp4|webm|mkv] [--width <px>] [--height <px>] [--fps <n>]");

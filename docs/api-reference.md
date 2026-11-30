@@ -103,6 +103,8 @@
 | `hyprshare clipboard-sync push <text>` | Push to clipboard |
 | `hyprshare clipboard-sync pull` | Pull from clipboard |
 | `hyprshare clipboard-sync history` | Show clipboard sync history |
+| `hyprshare clipboard-sync send <host:port> [--token <t>] [--device <id>]` | Upload this clipboard to a peer's **inbox receiver** (`inbox serve`) |
+| `hyprshare clipboard-sync receive <host:port> [--token <t>] [--json]` | Download the newest clipboard the peer holds (`{content, source_device_id}`, JSON-escaped) |
 
 ### Recording
 

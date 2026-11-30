@@ -1,6 +1,7 @@
 #include "hyprshare/sync/clipboard_sync.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <string_view>
 #include <fstream>
@@ -14,6 +15,11 @@
 namespace hyprshare::sync {
 
 namespace {
+
+// Both ends of the transfer agree on this suffix: the sender names the outbox
+// file with it and the receiver filters the peer listing by it.
+constexpr std::string_view kClipboardSuffix = ".clipboard.txt";
+
 
 // How often the system clipboard is polled for changes.
 constexpr std::chrono::milliseconds kPollInterval{1000};
@@ -174,7 +180,14 @@ std::expected<void, std::string> ClipboardSyncService::push_to_peer(
     return std::unexpected("failed to create the outbox directory: " + error.message());
   }
 
-  const auto remote_name = (device_id.empty() ? std::string("device") : device_id) + ".clipboard.txt";
+  // A unique name per push: the receiver renames duplicates to
+  // `device.clipboard-1.txt`, which no longer ends in `.clipboard.txt` and used
+  // to make every clipboard after the first one invisible to `receive`.
+  const std::string device_part = device_id.empty() ? std::string("device") : device_id;
+  const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                       .count();
+  const auto remote_name = device_part + "-" + std::to_string(stamp) + std::string(kClipboardSuffix);
   const auto file = scratch / remote_name;
   {
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
@@ -204,16 +217,26 @@ std::expected<ClipboardEntry, std::string> ClipboardSyncService::pull_from_peer(
   std::error_code error;
   std::filesystem::create_directories(scratch, error);
 
-  // The clipboard files are named after the device that sent them.
-  static constexpr std::string_view kClipboardSuffix = ".clipboard.txt";
-
+  // The clipboard files are named after the device that sent them. A peer that
+  // has been sent several over time holds more than one, so pick the newest —
+  // taking whichever the listing happened to return first handed back a stale
+  // clipboard.
+  const core::InboxRemoteFile* newest = nullptr;
   for (const auto& remote : *listing) {
-    if (remote.name.size() < kClipboardSuffix.size() ||
-        remote.name.compare(remote.name.size() - kClipboardSuffix.size(),
-          kClipboardSuffix.size(), kClipboardSuffix) != 0) {
+    // Not a strict suffix test: the receiver renames a duplicate upload to
+    // `<name>-1.txt`, which drops the suffix, so match on the marker instead.
+    if (remote.name.find(".clipboard") == std::string::npos ||
+        remote.name.size() < 4 ||
+        remote.name.compare(remote.name.size() - 4, 4, ".txt") != 0) {
       continue;
     }
+    if (newest == nullptr || remote.modified_at_unix > newest->modified_at_unix) {
+      newest = &remote;
+    }
+  }
 
+  if (newest != nullptr) {
+    const auto& remote = *newest;
     const auto file = scratch / remote.name;
     const auto downloaded = core::get_inbox_file(host, port, remote.name, file, access_token);
     if (!downloaded.has_value()) {
@@ -231,7 +254,16 @@ std::expected<ClipboardEntry, std::string> ClipboardSyncService::pull_from_peer(
     entry.content = buffer.str();
     entry.mime_type = "text/plain";
     entry.timestamp = remote.modified_at_unix;
-    entry.source_device_id = remote.name.substr(0, remote.name.size() - kClipboardSuffix.size());
+    // Strip the suffix, then the `-<unix>` stamp the sender appends, so the UI
+    // shows a device name rather than `device-1796057691`.
+    std::string source = remote.name.substr(0, remote.name.find(".clipboard"));
+    const auto dash = source.rfind('-');
+    if (dash != std::string::npos && dash + 1 < source.size() &&
+        std::all_of(source.begin() + static_cast<std::ptrdiff_t>(dash) + 1, source.end(),
+          [](const unsigned char c) { return std::isdigit(c) != 0; })) {
+      source.erase(dash);
+    }
+    entry.source_device_id = source;
     history_.push_back(entry);
     return entry;
   }

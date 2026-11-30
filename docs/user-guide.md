@@ -276,7 +276,7 @@ a confirmation.
 ### Clipboard Synchronization
 
 ```bash
-# Start clipboard sync
+# Watch this device's clipboard and record its history
 hyprshare clipboard-sync start
 
 # Push text to clipboard
@@ -294,6 +294,19 @@ hyprshare clipboard-sync receive 192.168.1.50:28556 --token <access-token>
 # View clipboard history
 hyprshare clipboard-sync history
 ```
+
+`send` and `receive` speak the **inbox** protocol, so the other device has to be
+running an inbox receiver:
+
+```bash
+# On the peer, before you send or receive
+hyprshare inbox serve --port 28556
+```
+
+`clipboard-sync start` is not that receiver — it only watches the local
+clipboard and listens on no port, so `send` against it fails with a connection
+error. When a peer holds several clipboards from the same device, `receive`
+returns the newest one.
 
 The clipboard content travels over the inbox channel, as a file named after
 the device that sent it. The service also watches the system clipboard and

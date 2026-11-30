@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **`clipboard-sync receive --json` emitted invalid JSON.** The reply was built by
+  concatenating the clipboard text into the string, so any quote, tab or newline
+  produced output no parser accepts — the desktop page broke on ordinary copied
+  text. It is escaped properly now.
+- **Only the first clipboard from a device was ever retrievable.** The sender
+  always uploaded `<device>.clipboard.txt`; the receiver renames a duplicate to
+  `<device>.clipboard-1.txt`, which no longer matched the `.clipboard.txt` filter,
+  so `receive` kept handing back the oldest clipboard. Uploads now carry a
+  millisecond stamp, the listing match is tolerant of renamed files, and the
+  newest one wins. The reported `source_device_id` also no longer carries that
+  stamp.
+- **Pulling a clipboard from the Clipboard page now shows what arrived.** "Pull
+  from peer" ran the command and displayed a generic banner, so the pulled text
+  was invisible; it now renders the text with a *Use it* button that writes it
+  into the local clipboard, and the group states that the peer must be running
+  `inbox serve` (starting clipboard-sync on the peer does not open a port).
+- **A local `ctest` run no longer eats the developer's clipboard.** The clipboard
+  test writes through wl-copy, which hits the real Wayland clipboard — HOME
+  isolation does not cover it. The test snapshots the clipboard first and writes
+  it back afterwards.
+  Verified against a real inbox receiver: a clipboard containing quotes and
+  newlines survives the round trip as valid JSON, and a second send is the one
+  `receive` returns. A CLI test covers both.
 - **The File Transfer page can finally send to another machine.** Its "Send files"
   panel only copied files into the *local* receive directory while telling the
   user "Sent N file(s) to the inbox" — nothing ever left the computer, and

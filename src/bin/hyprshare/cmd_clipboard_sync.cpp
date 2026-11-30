@@ -206,8 +206,10 @@ std::expected<int, std::string> handle_clipboard_sync(CommandContext& ctx, std::
       return 1;
     }
     if (ctx.json) {
-      std::cout << "{\"content\":\"" << result->content
-                << "\",\"source_device_id\":\"" << result->source_device_id << "\"}\n";
+      // Clipboard text routinely holds quotes, tabs and newlines; concatenating
+      // it straight into the JSON broke the output for any such content.
+      std::cout << "{\"content\":\"" << json_escape(result->content)
+                << "\",\"source_device_id\":\"" << json_escape(result->source_device_id) << "\"}\n";
     } else {
       std::cout << result->content << "\n";
     }

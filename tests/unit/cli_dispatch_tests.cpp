@@ -105,6 +105,30 @@ std::string first_non_loopback_ipv4() {
 
 }  // namespace
 
+
+// Minimal reverse of JSON string escaping, enough to restore a clipboard
+// snapshot taken from `--json` output.
+std::string json_unescape(const std::string& text) {
+  std::string out;
+  out.reserve(text.size());
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] != '\\' || i + 1 >= text.size()) {
+      out.push_back(text[i]);
+      continue;
+    }
+    const char next = text[++i];
+    switch (next) {
+      case 'n': out.push_back('\n'); break;
+      case 't': out.push_back('\t'); break;
+      case 'r': out.push_back('\r'); break;
+      case '"': out.push_back('"'); break;
+      case '\\': out.push_back('\\'); break;
+      default: out.push_back(next); break;
+    }
+  }
+  return out;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::cerr << "usage: cli_dispatch_tests <path-to-hyprshare> [path-to-example-plugin.so]\n";
@@ -466,6 +490,54 @@ int main(int argc, char** argv) {
     }
   }
 
+  // clipboard-sync send/receive ride on the inbox protocol. Two things used to
+  // break silently: the JSON was concatenated so any quote or newline in the
+  // clipboard produced invalid output, and a second clipboard from the same
+  // device was renamed by the receiver and then filtered out of the listing, so
+  // `receive` kept handing back the first one.
+  {
+    const std::filesystem::path recv_dir = std::filesystem::path(test_home) / "clip_received";
+    std::filesystem::create_directories(recv_dir);
+
+    const std::string serve_command =
+      "HOME='" + test_home + "' '" + binary +
+      "' inbox serve --host 127.0.0.1 --port 28989 --to '" + recv_dir.string() +
+      "' --count 0 --timeout 40 >/dev/null 2>&1 &";
+    std::system(serve_command.c_str());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+
+    const std::string tricky = "he said \"hi\"";
+    const auto pushed = run_hyprshare(binary, "clipboard-sync push '" + tricky + "'");
+    expect(pushed.exit_code == 0, "clipboard-sync push should store the text: " + pushed.output);
+
+    RunResult sent;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+      sent = run_hyprshare(binary, "clipboard-sync send 127.0.0.1:28989");
+      if (sent.exit_code == 0) {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    }
+    expect(sent.exit_code == 0, "clipboard-sync send should reach the receiver: " + sent.output);
+
+    const auto received = run_hyprshare(binary, "clipboard-sync receive 127.0.0.1:28989 --json");
+    expect(received.exit_code == 0, "clipboard-sync receive should succeed: " + received.output);
+    expect(received.output.find("\\\"hi\\\"") != std::string::npos,
+      "the quote in the clipboard must be escaped for JSON: " + received.output);
+    expect(received.output.find('\n') == received.output.rfind('\n'),
+      "the JSON reply must be a single line: " + received.output);
+
+    const auto second_push = run_hyprshare(binary, "clipboard-sync push 'second-clipboard'");
+    expect(second_push.exit_code == 0, "the second push should succeed: " + second_push.output);
+    const auto second_send = run_hyprshare(binary, "clipboard-sync send 127.0.0.1:28989");
+    expect(second_send.exit_code == 0, "the second send should succeed: " + second_send.output);
+
+    const auto newest = run_hyprshare(binary, "clipboard-sync receive 127.0.0.1:28989 --json");
+    expect(newest.exit_code == 0, "the second receive should succeed: " + newest.output);
+    expect(newest.output.find("second-clipboard") != std::string::npos,
+      "receive must return the newest clipboard, not the first one: " + newest.output);
+  }
+
   // `inbox put` is the only transfer path that actually leaves the machine, so
   // the test drives a real receiver on loopback and checks the bytes arrive.
   {
@@ -819,6 +891,26 @@ int main(int argc, char** argv) {
   // session, --dry-run inspects the text only. The clipboard write/read here
   // also guards the wl-clipboard fd bug (stdin must stay a valid fd).
   {
+    // HOME isolation does not cover the Wayland clipboard, so these commands hit
+    // the real one. Snapshot it first and put it back afterwards: a local test
+    // run must not eat whatever the developer had copied.
+    std::string clipboard_backup;
+    bool clipboard_backed_up = false;
+    {
+      const RunResult snapshot = run_hyprshare(binary, "clipboard read --json");
+      if (snapshot.exit_code == 0) {
+        const auto text_pos = snapshot.output.find("\"text\":\"");
+        if (text_pos != std::string::npos) {
+          const auto start = text_pos + 8;
+          const auto end = snapshot.output.rfind('"');
+          if (end != std::string::npos && end > start) {
+            clipboard_backup = json_unescape(snapshot.output.substr(start, end - start));
+            clipboard_backed_up = true;
+          }
+        }
+      }
+    }
+
     const RunResult written = run_hyprshare(binary, "clipboard write --text hyprshare-clip-probe");
     expect(written.exit_code == 0,
       "`clipboard write` should succeed: " + written.output);
@@ -840,6 +932,17 @@ int main(int argc, char** argv) {
       "`share clipboard` should stage by default: " + staged.output);
     expect(staged.output.find("Session:") != std::string::npos,
       "`share clipboard` default should create a session: " + staged.output);
+    // Put the developer's clipboard back. wl-copy always terminates the text
+    // with a newline, so drop one before writing to restore the original bytes.
+    if (clipboard_backed_up && !clipboard_backup.empty()) {
+      std::string restore = clipboard_backup;
+      if (!restore.empty() && restore.back() == '\n') {
+        restore.pop_back();
+      }
+      run_hyprshare(binary, "clipboard write --text '" + restore + "'");
+    }
+
+
     expect(staged.output.find("session serve") != std::string::npos,
       "`share clipboard` default should print the serve next step: " + staged.output);
   }

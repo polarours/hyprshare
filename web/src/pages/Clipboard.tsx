@@ -15,6 +15,7 @@ function Clipboard() {
   const [error, setError] = useState<string | null>(null)
   const [pushTarget, setPushTarget] = useState('')
   const [pullSource, setPullSource] = useState('')
+  const [pulled, setPulled] = useState<string | null>(null)
 
   const load = async () => {
     try {
@@ -33,6 +34,22 @@ function Clipboard() {
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  /** Pulls the peer's newest clipboard and shows what came back. */
+  const pullFromPeer = async () => {
+    if (!pullSource.trim()) return
+    setError(null)
+    setMessage(null)
+    try {
+      const raw = await runAction(['clipboard-sync', 'receive', pullSource.trim(), '--json'])
+      const parsed = JSON.parse(raw) as { content?: string; source_device_id?: string }
+      setPulled(parsed.content ?? '')
+      setMessage(`Pulled ${parsed.content?.length ?? 0} character(s) from ${parsed.source_device_id ?? pullSource.trim()}`)
+      await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
 
   const act = async (args: string[], success: string) => {
     setError(null)
@@ -103,47 +120,84 @@ function Clipboard() {
         </div>
       </Group>
 
-      <Group title="Cross-device sync">
+      <Group
+        title="Cross-device sync"
+        hint="The other device must be running an inbox receiver: hyprshare inbox serve --port <port>. Starting clipboard-sync on it only watches its own clipboard and listens on nothing."
+      >
         <Row icon="network" title="Service status" sub={status} />
-        <div className="row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-          <input
-            className="text-input"
-            placeholder="Peer address (host:port) to push to"
-            value={pushTarget}
-            onChange={e => setPushTarget(e.target.value)}
+        <Row
+          icon="send"
+          title="Push this clipboard"
+          sub="Uploads the text above to the peer's inbox receiver"
+          right={
+            <div className="row-inline-inputs">
+              <input
+                className="text-input"
+                placeholder="host:port"
+                aria-label="Push address"
+                value={pushTarget}
+                onChange={e => setPushTarget(e.target.value)}
+              />
+              <ActionButton
+                variant="secondary"
+                icon="send"
+                disabled={!pushTarget.trim() || !content.trim()}
+                onClick={async () => {
+                  try {
+                    await runAction(['clipboard-sync', 'push', content])
+                    await act(['clipboard-sync', 'send', pushTarget.trim()], 'Pushed to peer')
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : String(cause))
+                  }
+                }}
+              >
+                Push
+              </ActionButton>
+            </div>
+          }
+        />
+        <Row
+          icon="refresh"
+          title="Pull the peer's clipboard"
+          sub="Downloads the newest clipboard the peer holds and shows it here"
+          right={
+            <div className="row-inline-inputs">
+              <input
+                className="text-input"
+                placeholder="host:port"
+                aria-label="Pull address"
+                value={pullSource}
+                onChange={e => setPullSource(e.target.value)}
+              />
+              <ActionButton
+                variant="secondary"
+                icon="refresh"
+                disabled={!pullSource.trim()}
+                onClick={pullFromPeer}
+              >
+                Pull
+              </ActionButton>
+            </div>
+          }
+        />
+        {pulled !== null && (
+          <Row
+            icon="clipboard"
+            title="Pulled clipboard"
+            sub={pulled || '(empty)'}
+            right={
+              <ActionButton
+                variant="secondary"
+                icon="copy"
+                onClick={async () => {
+                  await act(['clipboard', 'write', '--text', pulled], 'Copied into this clipboard')
+                }}
+              >
+                Use it
+              </ActionButton>
+            }
           />
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            <ActionButton
-              variant="secondary"
-              icon="send"
-              disabled={!pushTarget.trim() || !content.trim()}
-              onClick={async () => {
-                try {
-                  await runAction(['clipboard-sync', 'push', content])
-                  await act(['clipboard-sync', 'send', pushTarget.trim()], 'Pushed to peer')
-                } catch (cause) {
-                  setError(cause instanceof Error ? cause.message : String(cause))
-                }
-              }}
-            >
-              Push to peer
-            </ActionButton>
-            <ActionButton
-              variant="secondary"
-              icon="refresh"
-              disabled={!pullSource.trim()}
-              onClick={() => act(['clipboard-sync', 'receive', pullSource.trim()], 'Pulled from peer')}
-            >
-              Pull from peer
-            </ActionButton>
-          </div>
-          <input
-            className="text-input"
-            placeholder="Peer address (host:port) to pull from"
-            value={pullSource}
-            onChange={e => setPullSource(e.target.value)}
-          />
-        </div>
+        )}
       </Group>
 
       <Group title={`History · ${history.length}`}>
