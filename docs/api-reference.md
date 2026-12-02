@@ -5,6 +5,21 @@
 `hyprshare --help` lists every command with its full usage, and
 `hyprshare <command> --help` shows the usage of a single command.
 
+An option the CLI does not recognise is an error, not something to ignore:
+
+```console
+$ hyprshare session list --jso
+error: unknown option `--jso`
+  did you mean `--json`?
+  run `hyprshare --help` for the options a command accepts
+$ echo $?
+2
+```
+
+Exit code 2 marks a usage error, so a mistyped flag can never silently turn a
+JSON request into text output or skip a `--dry-run`. Use `--` to end option
+scanning when a value legitimately starts with `--`.
+
 ### Core Commands
 
 | Command | Description |

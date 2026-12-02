@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **A mistyped option is now an error instead of being ignored.** Nothing in the
+  CLI validated options, so `session list --jso` quietly printed text where a
+  script expected JSON and `app launch firefox --dry-rum` launched the app for
+  real — the two failure modes you cannot see. Dispatch now checks every
+  `--option` against the set the CLI understands, before any handler runs, and
+  exits 2 with a suggestion:
+  `error: unknown option '--jso'` / `did you mean '--json'?`.
+  A value that legitimately starts with `--` still works (the token after a
+  value-taking option is skipped) and `--` ends option scanning.
+  Verified: five typo cases rejected with the right suggestion, `--json`,
+  `--help`, `--` and option-looking values still accepted, and every option the
+  web, TUI and desktop front-ends pass is in the accepted set.
 - **`clipboard-sync receive --json` emitted invalid JSON.** The reply was built by
   concatenating the clipboard text into the string, so any quote, tab or newline
   produced output no parser accepts — the desktop page broke on ordinary copied

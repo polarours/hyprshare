@@ -36,6 +36,108 @@ std::optional<std::string> take_option(std::vector<std::string>& args, const std
   return std::nullopt;
 }
 
+namespace {
+
+// Value-taking options. Kept in one place so the pre-dispatch scanner can skip
+// the token that follows them.
+constexpr std::string_view kValueOptions[] = {
+  "--address", "--allow-peer", "--announce-name", "--app", "--bucket", "--count",
+  "--description", "--device", "--email", "--endpoint", "--expires-in", "--fail-on",
+  "--format", "--fps", "--from-file", "--height", "--host", "--label", "--manifest",
+  "--max-bytes", "--name", "--older-than", "--order", "--output", "--path", "--pattern",
+  "--port", "--provider", "--secret", "--sort-by", "--text", "--timeout", "--tls-ca",
+  "--tls-cert", "--tls-key", "--to", "--to-discovered", "--token", "--type", "--url",
+  "--width",
+};
+
+constexpr std::string_view kFlagOptions[] = {
+  "--all", "--announce", "--detach", "--dry-run", "--extract", "--foreground",
+  "--generate-token", "--help", "--include-hidden", "--insecure", "--json",
+  "--no-announce", "--no-recursive", "--stage", "--tls", "--token-required",
+  "--version", "--with-self", "--yes",
+};
+
+std::size_t edit_distance(const std::string_view left, const std::string_view right) {
+  std::vector<std::size_t> previous(right.size() + 1);
+  std::vector<std::size_t> current(right.size() + 1);
+  for (std::size_t index = 0; index <= right.size(); ++index) {
+    previous[index] = index;
+  }
+  for (std::size_t row = 1; row <= left.size(); ++row) {
+    current[0] = row;
+    for (std::size_t column = 1; column <= right.size(); ++column) {
+      const std::size_t cost = left[row - 1] == right[column - 1] ? 0U : 1U;
+      current[column] = std::min({previous[column] + 1, current[column - 1] + 1, previous[column - 1] + cost});
+    }
+    previous = current;
+  }
+  return previous[right.size()];
+}
+
+}  // namespace
+
+bool is_known_option(const std::string_view name) {
+  for (const auto option : kValueOptions) {
+    if (option == name) {
+      return true;
+    }
+  }
+  for (const auto option : kFlagOptions) {
+    if (option == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool option_takes_value(const std::string_view name) {
+  for (const auto option : kValueOptions) {
+    if (option == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string suggest_option(const std::string_view name) {
+  std::string best;
+  std::size_t best_distance = 3;
+  for (const auto option : kValueOptions) {
+    const auto distance = edit_distance(name, option);
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = std::string(option);
+    }
+  }
+  for (const auto option : kFlagOptions) {
+    const auto distance = edit_distance(name, option);
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = std::string(option);
+    }
+  }
+  return best;
+}
+
+std::optional<std::string> find_unknown_option(const std::vector<std::string>& args) {
+  for (std::size_t index = 0; index < args.size(); ++index) {
+    const std::string& token = args[index];
+    if (token == "--") {
+      return std::nullopt;
+    }
+    if (token.size() < 3 || token.compare(0, 2, "--") != 0) {
+      continue;
+    }
+    if (!is_known_option(token)) {
+      return token;
+    }
+    if (option_takes_value(token) && index + 1 < args.size()) {
+      ++index;  // The value may legitimately look like an option.
+    }
+  }
+  return std::nullopt;
+}
+
 std::expected<std::uint16_t, std::string> parse_port_value(const std::string_view value) {
   try {
     const auto parsed = std::stoul(std::string(value));

@@ -79,6 +79,19 @@ void with_plugin_commands(const hyprshare::platform::Paths& paths, Fn&& fn) {
 
 int main(int argc, char** argv) {
   std::vector<std::string> args(argv + 1, argv + argc);
+
+  // Reject options nothing understands before any handler runs. Silently
+  // ignoring them is the worst outcome: `--jso` produced text where a script
+  // expected JSON, and a mistyped `--dry-run` really launched the app.
+  if (const auto unknown = hyprshare::cli::find_unknown_option(args); unknown.has_value()) {
+    std::cerr << "error: unknown option `" << *unknown << "`\n";
+    if (const auto suggestion = hyprshare::cli::suggest_option(*unknown); !suggestion.empty()) {
+      std::cerr << "  did you mean `" << suggestion << "`?\n";
+    }
+    std::cerr << "  run `hyprshare --help` for the options a command accepts\n";
+    return 2;
+  }
+
   const bool json = hyprshare::cli::take_flag(args, "--json");
   const bool dry_run = hyprshare::cli::take_flag(args, "--dry-run");
   const bool stage = hyprshare::cli::take_flag(args, "--stage");

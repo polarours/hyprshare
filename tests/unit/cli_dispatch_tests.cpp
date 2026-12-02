@@ -887,6 +887,43 @@ int main(int argc, char** argv) {
     }
   }
 
+  // Unknown options used to be dropped without a word, so `--jso` produced text
+  // where a script expected JSON and a mistyped `--dry-run` really launched the
+  // app. Every one of these must now fail before the command does anything.
+  {
+    const std::pair<std::string, std::string> typos[] = {
+      {"session list --jso", "--json"},
+      {"doctor --frobnicate", ""},
+      {"session prune --al", "--all"},
+      {"inbox status --nonsense", ""},
+      {"app launch firefox --dry-rum", "--dry-run"},
+    };
+    for (const auto& [command, suggestion] : typos) {
+      const RunResult rejected = run_hyprshare(binary, command);
+      expect(rejected.exit_code == 2,
+        "`" + command + "` should be rejected with exit code 2: " + rejected.output);
+      expect(rejected.output.find("unknown option") != std::string::npos,
+        "`" + command + "` should name the offending option: " + rejected.output);
+      if (!suggestion.empty()) {
+        expect(rejected.output.find(suggestion) != std::string::npos,
+          "`" + command + "` should suggest " + suggestion + ": " + rejected.output);
+      }
+    }
+
+    // Real options keep working, and a value that looks like an option is not
+    // mistaken for one.
+    const RunResult accepted = run_hyprshare(binary, "session list --json");
+    expect(accepted.exit_code == 0, "`session list --json` should still work: " + accepted.output);
+    const RunResult value_like_option = run_hyprshare(binary, "session list --to --weird");
+    expect(value_like_option.exit_code == 0,
+      "a value starting with -- should not be rejected: " + value_like_option.output);
+    const RunResult end_of_options = run_hyprshare(binary, "session list --json -- --weird");
+    expect(end_of_options.exit_code == 0,
+      "`--` should end option scanning: " + end_of_options.output);
+    const RunResult help = run_hyprshare(binary, "--help");
+    expect(help.exit_code == 0, "`--help` should still work: " + help.output);
+  }
+
   // `share clipboard` follows the same contract: the default stages a
   // session, --dry-run inspects the text only. The clipboard write/read here
   // also guards the wl-clipboard fd bug (stdin must stay a valid fd).
